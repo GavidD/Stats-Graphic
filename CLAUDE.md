@@ -13,6 +13,7 @@ How he likes to work (apply in chat replies):
 - Don't build the "ideas" in `docs/ROADMAP.md` unless he asks. "Don't implement yet" means list only.
 
 ## Run / test
+On the user's Mac the app is installed by `mac/install.sh` into `~/StatGraphicsApp` and updated with the double-click `Update Stat Graphics.command` (pulls `stat_graphics.py` from GitHub `main`, self-checks, keeps `stat_graphics.previous.py`). So **changes reach him only when merged to `main`**; keep `stat_graphics.py` the single runnable file.
 ```bash
 python3 -m pip install pillow            # required
 python3 -m pip install pdfplumber        # optional: season-stats PDF upload
