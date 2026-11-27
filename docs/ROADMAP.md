@@ -35,10 +35,16 @@ See the checklist at the end of `TESTING.md` (NDI alpha, men's VB tracker live, 
 10. Use `<breakdowns>` (kills/aces/blocks/errors per team) to classify every point incl. opponent errors; better tracker.
 11. UI for `ndi_prefix`, NDI fps, premultiplied-alpha toggle; run-at-login / packaged `.app`.
 
+## 2b. Web import follow-ups (not requested yet)
+- Offer to **merge** rows the checker flags as one misspelled player (sum counts, recompute %, per-set) — needs the user's OK; today it only warns.
+- `TEAM_SITES` is missing Trinity Western, Alberta, Lethbridge (domains not confirmed) — paste their link for now.
+- Conference-only season tables (the page has them; we read Overall only).
+
 ## 3. Known limitations
 - Last-scorer tracker (men's VB) only sees what changes between refreshes: at long intervals several points blur together (largest increase / team-with-rising-points wins); blank until the first point after launch; opponent-error points keep the previous scorer; double blocks credit one player.
 - NDI untested against the real runtime; alpha is straight RGBA; frames re-sent at 5 fps.
 - Season PDF: text PDFs only; single table layout tested; duplicate jersey rows resolved by name else first.
 - Text items have no width/wrap; long values can run past the canvas.
 - Undo history is per browser tab (lost on reload).
+- Web import only knows the SIDEARM layouts seen in Canada West (classic roster cards); a new layout falls back to schema.org data and may miss jersey numbers.
 - Only one feed URL at a time; `our_team` keywords are global.

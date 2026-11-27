@@ -144,6 +144,23 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  let off=false;for(let i=0;i<20&&!off;i++){await wait(400);off=await E(()=>!$('glist').querySelector('.g.act .gtag.live'))}
  ok(off,'pop-up goes off air after its seconds');ok((await E(()=>$('cstate').textContent)).includes('Pop-up'),'canvas bar explains pop-up is transparent');
  await p.uncheck('#gpop');await wait(300);
+ // --- from a team website (local copies of real SIDEARM pages) ---
+ const http=require('http'),zlib=require('zlib'),fs=require('fs');
+ const pageOf=f=>zlib.gunzipSync(fs.readFileSync(FIX+f));
+ const site=http.createServer((q,r)=>{let b=null;if(q.url.includes('/roster'))b=pageOf('web_ufv_mvb_roster.html.gz');else if(q.url.includes('/stats'))b=pageOf('web_brandon_mvb_stats_2026.html.gz');
+  else if(q.url.startsWith('/images/'))b=fs.readFileSync(HOME+'/web_test.jpg');r.writeHead(b?200:404);r.end(b||'')});
+ await new Promise(res=>site.listen(0,'127.0.0.1',res));const SITE='http://127.0.0.1:'+site.address().port+'/sports/mens-volleyball/roster';
+ await p.click('#btnSettings');await wait(300);await p.selectOption('#w_side','O');
+ ok((await E(()=>$('w_team').value))==='BDN','opponent team ID filled in from the feed');
+ await p.fill('#w_url',SITE);await p.fill('#w_team','UFV');await p.click('#w_hs');
+ ok(await toastHas('Saved 14 headshots'),'headshots downloaded toast');ok((await E(()=>$('w_result').textContent)).includes('Saved (14)'),'headshot result list');
+ ok(fs.existsSync(HOME+'/headshots/UFV/14.jpg'),'photo saved as headshots/UFV/14.jpg');
+ await p.click('#w_hs');ok(await toastHas('already there, kept'),'second run keeps existing photos');
+ await p.click('#w_stats');ok(await toastHas('possible mistake'),'season stats from the web, mistakes flagged');
+ ok(await E(()=>!!$('ssInfo').querySelector('ul.chk')),'mistakes listed under the team');ok((await E(()=>$('ssInfo').textContent)).includes('from the web'),'season source says web');
+ await shot('web_import');
+ await p.fill('#w_url','https://example.com/nope');await p.click('#w_stats');ok(await toastHas("doesn't look like a team page"),'bad link explained');
+ await p.click('#btnSetClose');site.close();
  // --- shortcuts + empty state ---
  await p.click('#btnKeys');await wait(200);ok((await E(()=>$('popB').querySelectorAll('kbd').length))>10,'shortcuts popover');await shot('shortcuts');await p.keyboard.press('Escape');
  await E(()=>{gi=S.project.graphics.findIndex(g=>!g.background);buildAll()});await wait(700);await shot('empty');

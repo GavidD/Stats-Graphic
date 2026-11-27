@@ -22,3 +22,4 @@ P=dict(feed_url="file://"+R+"/tests/fixtures/mvb_ubco_vs_brandon_2026-10-23.xml"
   dict(name="Score bug",background="lower.png",folder="Scorebugs",player="",ndi=True,items=items[3:5]),
   dict(name="Loose graphic",background="",folder="",player="",items=[])])
 json.dump(P,open(f"{H}/project.json","w"),indent=1)
+Image.new("RGB",(400,600),(30,120,60)).save(f"{H}/web_test.jpg")   # served as every roster photo by flows.js

@@ -33,8 +33,8 @@ feed_url ──fetch()──► build_feed() ──► feed dict ──► track
      pop_wake = earliest pop-up end → loop() re-renders then
      NDIOut.sync(active) removes senders for graphics switched off
 ```
-- The browser editor uses `POST /api/preview` (renders one graphic in preview mode, returns PNG + `X-Boxes` (item bounding boxes in canvas px) + `X-Notes` + `X-Hidden` `{items:[bool], all:bool}`). `POST /api/popup_test?i=` = pop-up "Test now".
-- `GET /api/status` is polled every 2 s by the UI (`S.status`): running, last fetch time, error, catalog, roster, leaders, live values, logos, season info, ndi state, last-scorer text, `popups` (graphic indices on air now).
+- The browser editor uses `POST /api/preview` (renders one graphic in preview mode, returns PNG + `X-Boxes` (item bounding boxes in canvas px) + `X-Notes` + `X-Hidden` `{items:[bool], all:bool}`). `POST /api/popup_test?i=` = pop-up "Test now". `POST /api/web_headshots` / `/api/web_season` = "From a team website" (synchronous; stdlib `urllib` + `html.parser`, see the WEB IMPORT section of the file).
+- `GET /api/status` is polled every 2 s by the UI (`S.status`): running, last fetch time, error, catalog, roster, leaders, live values, logos, season info, ndi state, last-scorer text, `popups` (graphic indices on air now), `team_ids` and `web_sites` (suggested roster links) per U/O/H/V, season `checks`.
 
 ## Feed dict (what `build_feed` returns)
 ```

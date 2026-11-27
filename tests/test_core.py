@@ -215,5 +215,78 @@ class AutoHideAndPopups(unittest.TestCase):
         self.assertEqual(e.pop_live, [])
 
 
+class WebImport(unittest.TestCase):
+    """Season stats + headshots from SIDEARM team sites (saved pages, served locally: no internet needed)."""
+    @staticmethod
+    def page(name):
+        import gzip
+        return gzip.open(os.path.join(FIX, name), "rt", encoding="utf-8").read()
+
+    def test_stats_page(self):
+        d = sg.parse_season_html(self.page("web_ufv_mvb_stats_2026.html.gz"), "u")
+        self.assertEqual((len(d["players"]), d["record"]), (14, "0-8"))
+        keys = [k for k, _ in d["columns"]]
+        for k in ("attack.k", "attack.pct", "serve.sa", "dig.dig", "block.bs", "block.ba", "pts", "sp"):
+            self.assertIn(k, keys)                              # same keys as the PDF, so PS: items keep working
+        sk = next(p for p in d["players"] if p["num"] == "3")
+        self.assertEqual(sk["name"], "Skipina, Danilo")
+        self.assertEqual((sk["stats"]["attack.k"], sk["stats"]["attack.pct"], sk["stats"]["pts"]), ("40", ".150", "47.5"))
+        self.assertEqual(sk["stats"]["serve.re"], sk["stats"]["recept.re"])       # PDF-style alias
+        self.assertEqual(d["summary"]["total"]["attack.k"], "253")
+        self.assertEqual(d["checks"], [])                       # UFV's numbers add up
+
+    def test_mistakes_are_reported(self):
+        d = sg.parse_season_html(self.page("web_brandon_mvb_stats_2026.html.gz"), "u")
+        names = [p["name"] for p in d["players"]]
+        self.assertIn("Baraniuk, Ethan", names)                 # no doubled "1Baranuik" from the mobile-only copy
+        self.assertTrue(any("#1 is listed twice" in c and "split" in c for c in d["checks"]))
+        bad = {"players": [{"num": "4", "name": "A", "stats": {"attack.k": "10", "attack.e": "2", "attack.ta": "20",
+                                                               "attack.pct": ".500", "block.bs": "1", "block.ba": "2", "block.blk": "5"}}]}
+        c = sg.season_checks(bad)
+        self.assertTrue(any("hitting" in x for x in c) and any("blocks" in x for x in c))
+
+    def test_urls(self):
+        self.assertEqual(sg.sport_urls("gocascades.ca/sports/mens-volleyball/stats/2026"),
+                         ("https://gocascades.ca/sports/mens-volleyball/roster", "https://gocascades.ca/sports/mens-volleyball/stats/2026"))
+        with self.assertRaises(ValueError):
+            sg.sport_urls("https://example.com/whatever")
+        self.assertEqual(sg.suggest_site("University of the Fraser Valley", "https://sidearmstats.com/x/mvball/1.xml"),
+                         "https://gocascades.ca/sports/mens-volleyball/roster")
+        self.assertEqual(sg.suggest_site("University of British Columbia Okanagan", "/mvball/"), "https://goheat.ca/sports/mens-volleyball/roster")
+        self.assertEqual(sg.suggest_site("Nowhere U", "/mvball/"), "")
+
+    def test_headshots_download(self):
+        import http.server, threading, io as _io
+        roster = self.page("web_ufv_mvb_roster.html.gz").encode()
+        buf = _io.BytesIO()
+        sg.Image.new("RGB", (400, 600), (200, 30, 30)).save(buf, "JPEG")
+        jpg = buf.getvalue()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = roster if "/roster" in self.path else jpg if self.path.startswith("/images/") else b""
+                self.send_response(200 if body else 404)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            base = "http://127.0.0.1:%d/sports/mens-volleyball/roster" % srv.server_port
+            folder = tempfile.mkdtemp(prefix="statgfx-hs-")
+            r = sg.fetch_headshots(base, folder)
+            self.assertEqual(len(r["saved"]), 14)
+            self.assertTrue(os.path.isfile(os.path.join(folder, "14.jpg")))     # Tucker Cacic
+            r = sg.fetch_headshots(base, folder)                                 # second run keeps what's there
+            self.assertEqual((len(r["saved"]), len(r["kept"])), (0, 14))
+            r = sg.fetch_headshots(base, folder, replace=True)
+            self.assertEqual(len(r["saved"]), 14)
+            self.assertEqual(len(os.listdir(os.path.join(folder, "_replaced"))), 14)
+        finally:
+            srv.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

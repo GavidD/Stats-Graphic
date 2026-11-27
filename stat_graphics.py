@@ -18,7 +18,7 @@ Everything is stored in ~/StatGraphics
    project.json  assets/  fonts/  headshots/  output/  last_feed.json
 """
 import hashlib, io, json, os, re, shutil, signal, subprocess, sys, threading, time
-import urllib.parse, urllib.request, webbrowser
+import urllib.error, urllib.parse, urllib.request, webbrowser
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -663,6 +663,374 @@ def save_season():
         f.flush()
         fullsync(f.fileno())
     os.replace(tmp, SEASON_FILE)
+
+
+# ======================================================================
+#  WEB IMPORT  (SIDEARM team sites: season stats tables + roster headshots)
+#  Pure standard library. Pages are the public ones a browser sees:
+#    https://<team site>/sports/<sport>/stats[/<season>]   and   .../roster
+# ======================================================================
+from html.parser import HTMLParser
+import html as _html
+
+WEB_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+          "(KHTML, like Gecko) Version/17.0 Safari/605.1.15")
+
+# Athletics sites (checked 2026-11) so the app can suggest the opponent's page from the feed's team name.
+# Longest / most specific names first ("northern british columbia" before "british columbia").
+TEAM_SITES = [
+    ("northern british columbia", "unbctimberwolves.com"), ("okanagan", "goheat.ca"), ("fraser valley", "gocascades.ca"),
+    ("british columbia", "gothunderbirds.ca"), ("thompson rivers", "gowolfpack.ca"), ("mount royal", "mrucougars.com"),
+    ("calgary", "godinos.com"), ("manitoba", "gobisons.ca"), ("saskatchewan", "huskies.usask.ca"),
+    ("winnipeg", "wesmen.ca"), ("brandon", "gobobcats.ca"), ("regina", "cougarsandrams.com"),
+    ("victoria", "govikesgo.com"), ("macewan", "macewangriffins.ca"),
+]
+# sidearmstats feed path piece -> sport part of the team-site URL
+FEED_SPORTS = {"mvball": "mens-volleyball", "wvball": "womens-volleyball", "mbball": "mens-basketball",
+               "wbball": "womens-basketball", "msoc": "mens-soccer", "wsoc": "womens-soccer",
+               "mhockey": "mens-ice-hockey", "whockey": "womens-ice-hockey"}
+WEB_ALIASES = {"recept.re": "serve.re"}       # the PDF parser files reception errors under Serve
+
+
+def web_get(url, timeout=20, limit=30 * 1024 * 1024):
+    req = urllib.request.Request(url, headers={"User-Agent": WEB_UA, "Accept": "*/*"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(limit), r.geturl()
+
+
+def web_text(url):
+    try:
+        data, final = web_get(url)
+    except urllib.error.HTTPError as e:
+        raise ValueError("The site answered with error %s for %s" % (e.code, url))
+    except Exception as e:
+        raise ValueError("Couldn't open %s (%s). Check the link and the internet connection." % (url, getattr(e, "reason", e)))
+    return data.decode("utf-8", "replace"), final
+
+
+def suggest_site(name, feed_url):
+    """Best guess at a team's roster page, from its name and the sport in our feed URL ('' if unknown)."""
+    n = (name or "").lower()
+    site = next((s for k, s in TEAM_SITES if k in n), "")
+    sport = next((v for k, v in FEED_SPORTS.items() if "/%s/" % k in (feed_url or "").lower()), "")
+    return "https://%s/sports/%s/roster" % (site, sport) if site and sport else ""
+
+
+def sport_urls(url):
+    """Any page of a team's sport section -> (roster url, stats url)."""
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("Paste a link to the team's roster or stats page first.")
+    if not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    u = urllib.parse.urlparse(url)
+    m = re.match(r"^(/sports/[^/]+)(?:/(roster|stats|schedule|coaches|news)(/[^/]+)?)?/?$", u.path)
+    if not m:
+        raise ValueError("That doesn't look like a team page. Paste the team's roster or stats link, "
+                         "for example https://gocascades.ca/sports/mens-volleyball/roster")
+    base = "%s://%s%s" % (u.scheme, u.netloc, m.group(1))
+    kind, season = m.group(2), m.group(3) or ""
+    return base + "/roster" + (season if kind == "roster" else ""), base + "/stats" + (season if kind == "stats" else "")
+
+
+class _Tables(HTMLParser):
+    """Collects every <table>: caption, header rows and body/foot rows of cells (text, first link text, spans)."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.stack, self.cell, self.sect, self.in_a, self.in_cap = [], [], None, "tbody", 0, False
+        self.inner = []                  # open tags inside the current cell: True = hidden (aria-hidden, mobile-only copy)
+
+    VOID = {"br", "img", "input", "meta", "link", "hr", "wbr", "source"}
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if self.cell is not None and tag not in ("td", "th", "tr", "table") and tag not in self.VOID:
+            self.inner.append(a.get("aria-hidden") == "true" or "hide-on-large" in (a.get("class") or "").split())
+        if tag == "table":
+            self.stack.append({"caption": "", "head": [], "body": [], "foot": []})
+        elif not self.stack:
+            return
+        elif tag == "caption":
+            self.in_cap = True
+        elif tag in ("thead", "tbody", "tfoot"):
+            self.sect = tag
+        elif tag == "tr":
+            self.stack[-1][{"thead": "head", "tfoot": "foot"}.get(self.sect, "body")].append([])
+        elif tag in ("td", "th"):
+            def n(k):
+                try:
+                    return max(1, int(a.get(k) or 1))
+                except ValueError:
+                    return 1
+            self.inner = []
+            self.cell = {"text": "", "link": None, "cs": n("colspan"), "rs": n("rowspan"), "th": tag == "th",
+                         "hidden": a.get("aria-hidden") == "true" or a.get("data-label") == "BIO"}
+        elif tag == "a" and self.cell is not None:
+            self.in_a += 1
+            if self.cell["link"] is None:
+                self.cell["link"] = ""
+        elif tag == "br" and self.cell is not None:
+            self.cell["text"] += " "
+
+    def handle_endtag(self, tag):
+        if self.cell is not None and tag not in ("td", "th", "tr", "table") and tag not in self.VOID and self.inner:
+            self.inner.pop()
+        if not self.stack:
+            return
+        if tag == "caption":
+            self.in_cap = False
+        elif tag in ("td", "th") and self.cell is not None:
+            t = self.stack[-1]
+            rows = t[{"thead": "head", "tfoot": "foot"}.get(self.sect, "body")]
+            if not rows:
+                rows.append([])
+            c = self.cell
+            c["text"] = re.sub(r"\s+", " ", c["text"]).strip()
+            c["link"] = re.sub(r"\s+", " ", c["link"]).strip() if c["link"] else c["link"]
+            rows[-1].append(c)
+            self.cell = None
+        elif tag == "a" and self.in_a:
+            self.in_a -= 1
+        elif tag == "table":
+            t = self.stack.pop()
+            if t["head"] and not t["head"][0] and len(t["head"]) == 1:
+                t["head"] = []
+            if not t["head"] and t["body"] and t["body"][0] and all(c.get("th") for c in t["body"][0]):
+                t["head"] = [t["body"].pop(0)]
+            self.tables.append(t)
+            self.sect = "tbody"
+
+    def handle_data(self, d):
+        if self.cell is not None and any(self.inner):
+            return
+        if self.cell is not None:
+            self.cell["text"] += d
+            if self.in_a:
+                self.cell["link"] = (self.cell["link"] or "") + d
+        elif self.in_cap and self.stack:
+            self.stack[-1]["caption"] += d
+
+
+def _header_columns(head):
+    """Header rows (with colspan/rowspan) -> one (group, label, hidden) per column."""
+    grid = []
+    for r, row in enumerate(head):
+        while len(grid) <= r:
+            grid.append([])
+        col = 0
+        for c in row:
+            while col < len(grid[r]) and grid[r][col] is not None:
+                col += 1
+            for dr in range(c["rs"]):
+                while len(grid) <= r + dr:
+                    grid.append([])
+                g = grid[r + dr]
+                while len(g) < col + c["cs"]:
+                    g.append(None)
+                for dc in range(c["cs"]):
+                    g[col + dc] = (c, dr == c["rs"] - 1)
+            col += c["cs"]
+    width = max((len(g) for g in grid), default=0)
+    out = []
+    for col in range(width):
+        cells = [g[col][0] for g in grid if col < len(g) and g[col]]
+        label = cells[-1] if cells else None
+        group = next((c for c in cells[:-1] if c is not label), None)
+        out.append(((group["text"] if group else "").strip(), (label["text"] if label else "").strip(),
+                    bool(label and label["hidden"])))
+    return out
+
+
+def _web_val(t):
+    t = (t or "").replace("\xa0", " ").strip()
+    return "" if t in ("-", "--", "\u2013") else t
+
+
+def parse_season_html(text, url=""):
+    """SIDEARM cumulative stats page -> the same dict parse_season_pdf returns (so PS: keys match)."""
+    p = _Tables()
+    p.feed(text)
+    tables = [t for t in p.tables if t["head"]]
+    overall = [t for t in tables if t["caption"].strip().lower().startswith("individual overall")]
+    tables = overall or [t for t in tables if not t["caption"].strip().lower().startswith("individual conference")]
+    out = {"title": "", "asof": time.strftime("%b %d, %Y").replace(" 0", " "), "record": "", "columns": [], "players": [],
+           "summary": {}, "source": "web", "url": url}
+    m = re.search(r"<title>\s*(.*?)\s*</title>", text, re.S | re.I)
+    if m:
+        out["title"] = _html.unescape(re.sub(r"\s+", " ", m.group(1))).strip()
+    m = re.search(r"Team\s*\((\d+-\d+(?:-\d+)?)", text)
+    if m:
+        out["record"] = m.group(1)
+    seen, merged = set(), {}
+    for t in tables:
+        cols = _header_columns(t["head"])
+        labels = [c[1].lower().strip(".") for c in cols]
+        if not (("#" in labels or "no" in labels) and ("player" in labels or "name" in labels)):
+            continue
+        i_num = labels.index("#") if "#" in labels else labels.index("no")
+        i_name = labels.index("player") if "player" in labels else labels.index("name")
+        stat_cols = []
+        for i, (grp, lab, hid) in enumerate(cols):
+            if i in (i_num, i_name) or hid or not lab or lab.lower() in ("bio link", "bio"):
+                continue
+            key = _col_key(grp, lab)
+            stat_cols.append((i, key, ("%s %s" % (grp.title(), lab)).strip()))
+            if key not in seen:
+                seen.add(key)
+                out["columns"].append([key, ("%s %s" % (grp.title(), lab)).strip()])
+        if not stat_cols:
+            continue
+
+        def cell(row, i):
+            return row[i] if i < len(row) else {"text": "", "link": None}
+        for row in t["body"]:
+            if len(row) < 3:
+                continue
+            num = cell(row, i_num)["text"].strip()
+            nc = cell(row, i_name)
+            name = (nc["link"] or nc["text"]).strip()
+            if nc["link"] is None and num and name.endswith(" " + num):
+                name = name[: -len(num) - 1]
+            if not name or num.upper() == "TM" or name.lower() in ("team", "totals", "total"):
+                continue
+            stats = {k: _web_val(cell(row, i)["text"]) for i, k, _l in stat_cols}
+            r = merged.setdefault((num, name), {"num": num, "name": name, "stats": {}})
+            r["stats"].update(stats)
+        for row in t["foot"]:
+            texts = [c["text"] for c in row]
+            lab = next((x for x in texts if x and not _NUM_RE.match(x)), "").lower()
+            if lab in ("total", "totals", "opponents", "opponent"):
+                off = len(cols) - len(row)               # foot rows sometimes merge '#' and 'Player'
+                vals = {k: _web_val(row[i - off]["text"]) for i, k, _l in stat_cols if 0 <= i - off < len(row)}
+                out["summary"].setdefault("total" if lab.startswith("total") else "opponents", {}).update(vals)
+    out["players"] = list(merged.values())
+    for r in out["players"]:
+        for a, b in WEB_ALIASES.items():
+            if a in r["stats"] and b not in r["stats"]:
+                r["stats"][b] = r["stats"][a]
+    if not out["players"]:
+        raise ValueError("I couldn't find a player stats table on that page. Use the team's Stats page "
+                         "(e.g. .../sports/mens-volleyball/stats/2026).")
+    out["checks"] = season_checks(out)
+    return out
+
+
+def season_checks(d):
+    """Spot obvious mistakes in season numbers (volleyball formulas). Returns plain-language warnings."""
+    def f(r, k):
+        try:
+            return float(str(r["stats"].get(k, "")).replace(",", ""))
+        except ValueError:
+            return None
+    warn, nums = [], {}
+    for r in d.get("players", []):
+        who = "#%s %s" % (r["num"], r["name"])
+        nums.setdefault(r["num"], []).append(r["name"])
+        k, e, ta, pct = (f(r, x) for x in ("attack.k", "attack.e", "attack.ta", "attack.pct"))
+        if None not in (k, e, ta, pct) and ta > 0 and abs((k - e) / ta - pct) > 0.0015:
+            warn.append("%s: hitting %% is %s but (K - E) / TA = %.3f" % (who, r["stats"]["attack.pct"], (k - e) / ta))
+        if None not in (k, e, ta) and k + e > ta:
+            warn.append("%s: kills + errors (%g) is more than attempts (%g)" % (who, k + e, ta))
+        bs, ba, blk = f(r, "block.bs"), f(r, "block.ba"), f(r, "block.blk")
+        if None not in (bs, ba, blk) and abs(bs + ba - blk) > 0.01:
+            warn.append("%s: blocks %s but solo + assists = %g" % (who, r["stats"]["block.blk"], bs + ba))
+        sa, pts = f(r, "serve.sa"), f(r, "pts")
+        if None not in (k, sa, bs, ba, pts) and abs(k + sa + bs + ba / 2 - pts) > 0.01:
+            warn.append("%s: points %s but kills + aces + blocks = %g" % (who, r["stats"]["pts"], k + sa + bs + ba / 2))
+    import difflib
+    for n, names in nums.items():
+        if len(names) > 1:
+            a, b = (re.sub(r"[^a-z]", "", x.lower()) for x in names[:2])
+            if a == b or difflib.SequenceMatcher(None, a, b).ratio() > 0.8:
+                warn.append("Jersey #%s is listed twice as %s - probably ONE player with a misspelled name, so their "
+                            "season totals are split between the two rows" % (n, " and ".join(names)))
+            else:
+                warn.append("Jersey #%s is used by %s - the graphic picks by name when it can" % (n, " and ".join(names)))
+    return warn
+
+
+def parse_roster_html(text, base_url):
+    """SIDEARM roster page -> [{"num","name","img"}] (img = absolute URL of the original photo, or '')."""
+    out = []
+    for b in re.split(r'<li[^>]+class="sidearm-roster-player"', text)[1:]:
+        num = re.search(r'sidearm-roster-player-jersey-number"[^>]*>\s*([^<]*?)\s*<', b)
+        name = re.search(r'<h3[^>]*>\s*<a[^>]*>(.*?)</a>', b, re.S) or re.search(r'aria-label="([^"]+?) - View (?:Profile|Full Bio)"', b)
+        img = re.search(r'sidearm-roster-player-image.*?<img[^>]+?(?:data-src|src)="([^"]+)"', b, re.S)
+        nm = _html.unescape(re.sub(r"<[^>]+>|\s+", " ", name.group(1))).strip() if name else ""
+        out.append({"num": num.group(1).strip() if num else "", "name": re.sub(r"\s+", " ", nm),
+                    "img": urllib.parse.urljoin(base_url, _html.unescape(img.group(1)).split("?")[0]) if img else ""})
+    if not out:                          # other layouts: schema.org people (name + photo) + a numbered roster table
+        people = []
+        for m in re.finditer(r'"@type":"Person".*?"url":"([^"]+)".*?"name":"([^"]+)"', text):
+            people.append((m.group(2), m.group(1)))
+        p = _Tables()
+        p.feed(text)
+        num_of = {}
+        for t in p.tables:
+            cols = [c[1].lower().strip(".") for c in _header_columns(t["head"])] if t["head"] else []
+            if ("#" in cols or "no" in cols) and ("name" in cols or "player" in cols):
+                i, j = cols.index("#") if "#" in cols else cols.index("no"), cols.index("name") if "name" in cols else cols.index("player")
+                for row in t["body"]:
+                    if max(i, j) < len(row):
+                        num_of[_name_key(row[j]["link"] or row[j]["text"])] = row[i]["text"].strip()
+        out = [{"num": num_of.get(_name_key(n), ""), "name": n, "img": urllib.parse.urljoin(base_url, u.split("?")[0])} for n, u in people]
+    return out
+
+
+def _no_photo(url):
+    u = url.lower()
+    return not u or any(x in u for x in ("/defaults/", "default_", "no_image", "noimage", "silhouette", "placeholder", "headshot_default"))
+
+
+def fetch_headshots(url, folder, replace=False, max_px=1400):
+    """Download every roster photo to <folder>/<jersey>.jpg. Existing photos are kept unless replace=True
+    (then the old file is moved to <folder>/_replaced/). Returns a summary dict."""
+    roster_url, _s = sport_urls(url)
+    text, final = web_text(roster_url)
+    players = parse_roster_html(text, final)
+    if not players:
+        raise ValueError("I couldn't find any players on %s. Is it the team's roster page?" % roster_url)
+    os.makedirs(folder, exist_ok=True)
+    saved, kept, missing, failed = [], [], [], []
+    for p in players:
+        num = re.sub(r"[^0-9A-Za-z]", "", p["num"])
+        who = ("#%s %s" % (num, p["name"])).strip()
+        if not num:
+            missing.append("%s (no jersey number)" % p["name"])
+            continue
+        if _no_photo(p["img"]):
+            missing.append(who)
+            continue
+        have = [os.path.join(folder, num + e) for e in IMG_EXT + tuple(x.upper() for x in IMG_EXT)
+                if os.path.isfile(os.path.join(folder, num + e))]
+        if have and not replace:
+            kept.append(who)
+            continue
+        img = None
+        for src in (p["img"] + "?width=1000&quality=90", p["img"]):      # resized copy first, then the original
+            try:
+                data, _u = web_get(src, timeout=25)
+                img = Image.open(io.BytesIO(data))
+                img.load()
+                break
+            except Exception:
+                img = None
+        if img is None:
+            failed.append(who)
+            continue
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        if max(img.size) > max_px:
+            img.thumbnail((max_px, max_px), Image.LANCZOS)
+        if have:
+            old = os.path.join(folder, "_replaced")
+            os.makedirs(old, exist_ok=True)
+            for h in have:
+                shutil.move(h, os.path.join(old, "%s-%s%s" % (num, time.strftime("%Y%m%d-%H%M%S"), os.path.splitext(h)[1])))
+        dest = os.path.join(folder, num + ".jpg")
+        img.save(dest + ".tmp", format="JPEG", quality=92)
+        os.replace(dest + ".tmp", dest)
+        saved.append(who)
+    return {"roster": roster_url, "folder": folder, "saved": saved, "kept": kept, "missing": missing, "failed": failed}
 
 
 def value_for(feed, stat, spec):
@@ -1761,7 +2129,8 @@ class Engine:
             self.want_fetch = True
 
     def season_status(self):
-        info = {k: ({"title": v.get("title", ""), "asof": v.get("asof", ""), "file": v.get("file", ""), "players": len(v["players"])}
+        info = {k: ({"title": v.get("title", ""), "asof": v.get("asof", ""), "file": v.get("file", ""), "players": len(v["players"]),
+                     "source": v.get("source", "pdf"), "url": v.get("url", ""), "checks": v.get("checks") or []}
                     if v else None) for k, v in SEASON.items()}
         return {"columns": season_columns(), "info": info}
 
@@ -1782,13 +2151,15 @@ class Engine:
     def status(self):
         with self.lock:
             f = self.feed
-            roster, names, values = {}, {}, {}
+            roster, names, values, ids, sites = {}, {}, {}, {}, {}
             if f:
                 for tok in ("U", "O", "H", "V"):
                     side = team_side(f, tok)
                     roster[tok] = [{"num": q["num"], "name": q["id"]["NAME"]}
                                    for q in sorted(f["players"].get(side, []), key=numkey)]
                     names[tok] = f["teams"].get(side, {}).get("NAME", "")
+                    ids[tok] = f["teams"].get(side, {}).get("ID", "")
+                    sites[tok] = suggest_site(names[tok], self.project.get("feed_url", ""))
                     for k, v in f["teams"].get(side, {}).items():
                         values[tok + ":" + k] = v
                 for k, v in f["game"].items():
@@ -1800,7 +2171,7 @@ class Engine:
                     "lastscore": self.lastscore_text(), "popups": list(self.pop_live),
                     "ndi": {"live": self.ndi.live(), "error": self.ndi.error if any(g.get("ndi") for g in self.project["graphics"]) else ""},
                     "sport": f["sport"] if f else "", "catalog": f["catalog"] if f else DEFAULT_CATALOG,
-                    "roster": roster, "names": names, "leaders": f["leaders"] if f else [], "values": values}
+                    "roster": roster, "names": names, "team_ids": ids, "web_sites": sites, "leaders": f["leaders"] if f else [], "values": values}
 
 
 ENGINE = None
@@ -1876,8 +2247,38 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self.send(200, {"ok": False, "error": str(e)})
                 parsed["file"] = name
+                parsed["checks"] = season_checks(parsed)
                 ENGINE.set_season(side, parsed)
-                return self.send(200, {"ok": True, "players": len(parsed["players"]), "columns": len(parsed["columns"])})
+                return self.send(200, {"ok": True, "players": len(parsed["players"]), "columns": len(parsed["columns"]),
+                                       "checks": parsed["checks"]})
+            if u.path == "/api/web_season":
+                side = "O" if q.get("side", ["U"])[0] == "O" else "U"
+                try:
+                    _r, stats_url = sport_urls(q.get("url", [""])[0])
+                    text, final = web_text(stats_url)
+                    parsed = parse_season_html(text, final)
+                except Exception as e:
+                    return self.send(200, {"ok": False, "error": str(e)})
+                parsed["file"] = final
+                ENGINE.set_season(side, parsed)
+                return self.send(200, {"ok": True, "players": len(parsed["players"]), "columns": len(parsed["columns"]),
+                                       "checks": parsed["checks"], "url": final, "title": parsed["title"]})
+            if u.path == "/api/web_headshots":
+                side = "O" if q.get("side", ["O"])[0] == "O" else "U"
+                hs = ENGINE.project.get("headshot_dir") or HEADSHOTS
+                tid = re.sub(r"[^A-Za-z0-9_-]+", "_", q.get("team", [""])[0]).strip("_")
+                if side == "O" and not tid:
+                    return self.send(200, {"ok": False, "error": "I don't know the opponent's team ID yet - wait for the feed to load, or type it."})
+                try:
+                    res = fetch_headshots(q.get("url", [""])[0], os.path.join(hs, tid) if tid else hs,
+                                          replace=q.get("replace", ["0"])[0] == "1")
+                except Exception as e:
+                    return self.send(200, {"ok": False, "error": str(e)})
+                with ENGINE.lock:
+                    ENGINE.sigs.clear()
+                    ENGINE.dirty = True
+                res["ok"] = True
+                return self.send(200, res)
             if u.path == "/api/season_clear":
                 ENGINE.set_season("O" if q.get("side", ["U"])[0] == "O" else "U", None)
                 return self.send(200, {"ok": True})
@@ -2139,6 +2540,8 @@ details.sec>.body{padding:2px 12px 16px}
 .grp:last-child{border-bottom:0}
 .grp h2{font-size:var(--fs-xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx-3);margin-bottom:10px}
 #ssInfo div{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--tx-2);padding:3px 0}
+#ssInfo ul.chk,#w_result ul{margin:2px 0 6px;padding:6px 8px 6px 22px;border-radius:var(--r2);background:var(--warn-bg);border:1px solid #6a5220;color:#ffe0a3;font-size:var(--fs-xs);line-height:1.45}
+#w_result b{color:var(--tx)}
 
 /* ---------- toasts + popovers ---------- */
 #toasts{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);display:flex;flex-direction:column-reverse;gap:6px;align-items:center;z-index:30;pointer-events:none;width:min(560px,calc(100% - 32px))}
@@ -2304,6 +2707,14 @@ details.sec>.body{padding:2px 12px 16px}
     <div class="f"><label for="s_int">Refresh every (seconds)</label><input id="s_int" type="number" min="5"><div class="hint">Minimum 5. Use about 5 for volleyball so &ldquo;last point&rdquo; keeps up.</div></div>
     <div class="f"><label for="s_our">&ldquo;Our team&rdquo; keywords</label><input id="s_our" spellcheck="false"><div class="hint">Matched against team id or name, so &ldquo;Our team&rdquo; always means you, home or away.</div></div>
    </section>
+   <section class="grp stack" id="webGrp"><h2>From a team website</h2>
+    <div class="f"><label for="w_side">Team</label><select id="w_side"><option value="O">Opponent</option><option value="U">Our team</option></select></div>
+    <div class="f"><label for="w_url">Team roster or stats page</label><input id="w_url" class="mono" spellcheck="false" autocomplete="off" placeholder="https://gocascades.ca/sports/mens-volleyball/roster"><div class="hint" id="w_hint"></div></div>
+    <div class="f"><label for="w_team">Headshot folder (team ID)</label><input id="w_team" class="mono" spellcheck="false" autocomplete="off"><div class="hint">Photos are saved as <b>headshots/ID/13.jpg</b> &ndash; the folder the app checks for this team. Players with no photo on the site are skipped.</div></div>
+    <label class="check" for="w_replace"><input type="checkbox" id="w_replace">Replace photos I already have (old ones go to a _replaced folder)</label>
+    <div class="two"><button id="w_hs">Get headshots</button><button id="w_stats">Get season stats</button></div>
+    <div id="w_result" class="hint" role="status"></div>
+   </section>
    <section class="grp stack"><h2>Output</h2>
     <div class="f"><label for="s_out">Output folder</label><input id="s_out" class="mono" spellcheck="false"><div class="hint">Every graphic is saved here as a PNG. Folders become subfolders.</div></div>
    </section>
@@ -2324,7 +2735,7 @@ details.sec>.body{padding:2px 12px 16px}
     <div class="two"><select id="ss_side" aria-label="Season stats for"><option value="U">Our team</option><option value="O">Opponent</option></select><button id="btnSeason">Upload PDF&hellip;</button></div>
     <input type="file" id="fileSeason" accept="application/pdf,.pdf" hidden>
     <div id="ssInfo"></div>
-    <div class="hint">Upload the &ldquo;Overall Statistics&rdquo; PDF for a team. Then choose <b>Season stats (PDF)</b> under Show and pick a player. Players are matched by jersey number.</div>
+    <div class="hint">Upload the &ldquo;Overall Statistics&rdquo; PDF for a team, or use <b>Get season stats</b> above to read the team's stats web page instead (usually more up to date). Then choose <b>Season stats (PDF)</b> under Show and pick a player. Players are matched by jersey number. Numbers that don't add up are listed under each team.</div>
    </section>
   </div>
  </aside>
@@ -2705,16 +3116,43 @@ $('btnLogoOpen').onclick=()=>fetch('/api/open?what=logos',{method:'POST'});
 const seasonCols=()=>((S.status&&S.status.season)||{columns:[]}).columns;
 function renderSeason(){const I=((S.status&&S.status.season)||{info:{}}).info,e=$('ssInfo');e.innerHTML='';
  [['U','Our team'],['O','Opponent']].forEach(([k,lab])=>{const v=I[k];const d=document.createElement('div');const t=document.createElement('span');t.style.flex='1';d.appendChild(t);
-  if(v){t.textContent=lab+': '+(v.title||v.file)+(v.asof?' (as of '+v.asof+')':'')+' - '+v.players+' players';const a=document.createElement('button');a.className='sm danger';a.textContent='Remove';
+  if(v){t.textContent=lab+': '+(v.title||v.file)+(v.asof?' ('+(v.source==='web'?'from the web, ':'')+'as of '+v.asof+')':'')+' - '+v.players+' players';const a=document.createElement('button');a.className='sm danger';a.textContent='Remove';
    a.setAttribute('aria-label','Remove '+lab+' season stats');
    a.onclick=async()=>{await fetch('/api/season_clear?side='+k,{method:'POST'});await poll();fillInsp();preview();toast(lab+' season stats removed.','info')};d.appendChild(a)}
-  else t.textContent=lab+': none loaded';e.appendChild(d)})}
+  else t.textContent=lab+': none loaded';e.appendChild(d);
+  if(v&&v.checks&&v.checks.length)e.appendChild(checkList(v.checks,lab+': possible mistakes in these season numbers'))})}
+function checkList(list,title){const u=document.createElement('ul');u.className='chk';u.setAttribute('aria-label',title);u.title=title;
+ list.slice(0,6).forEach(c=>{const li=document.createElement('li');li.textContent=c;u.appendChild(li)});
+ if(list.length>6){const li=document.createElement('li');li.textContent='+'+(list.length-6)+' more';u.appendChild(li)}return u}
+/* ---------- from a team website (headshots + season stats) ---------- */
+const wEdited={U:false,O:false};
+function webFill(force){const sd=$('w_side').value,st=S.status||{},sug=((st.web_sites||{})[sd])||'',id=((st.team_ids||{})[sd])||'';
+ if(force||!wEdited[sd]){if(document.activeElement!==$('w_url'))$('w_url').value=sug;if(document.activeElement!==$('w_team'))$('w_team').value=id}
+ $('w_hint').textContent=sug?'Suggested from the feed ('+((st.names||{})[sd]||'')+'). Check it opens the right team.':'Paste any page from the team\u2019s site: .../sports/<sport>/roster or .../stats';}
+$('w_side').onchange=()=>{webFill(true);$('w_result').textContent=''};
+$('w_url').oninput=()=>{wEdited[$('w_side').value]=true};$('w_team').oninput=()=>{wEdited[$('w_side').value]=true};
+async function webBusy(btn,label,fn){const was=btn.textContent;btn.disabled=true;btn.textContent=label;try{await fn()}catch(e){toast('Cannot reach the app - is it still running?','err')}finally{btn.disabled=false;btn.textContent=was}}
+$('w_hs').onclick=()=>webBusy($('w_hs'),'Downloading\u2026',async()=>{
+ const q='side='+$('w_side').value+'&team='+encodeURIComponent($('w_team').value.trim())+'&replace='+($('w_replace').checked?1:0)+'&url='+encodeURIComponent($('w_url').value.trim());
+ const j=await (await fetch('/api/web_headshots?'+q,{method:'POST'})).json(),R=$('w_result');R.innerHTML='';
+ if(!j.ok){toast(j.error,'err');R.textContent=j.error;R.className='hint err';return}
+ R.className='hint';const line=(t,list)=>{if(!list.length)return;const d=document.createElement('div');const b=document.createElement('b');b.textContent=t+' ('+list.length+'): ';d.append(b,list.join(', '));R.appendChild(d)};
+ line('Saved',j.saved);line('Already had - kept',j.kept);line('No photo on the site',j.missing);line('Could not download',j.failed);
+ const f=document.createElement('div');f.textContent='Folder: '+j.folder;R.appendChild(f);
+ toast('Saved '+j.saved.length+' headshot'+(j.saved.length===1?'':'s')+(j.kept.length?' ('+j.kept.length+' already there, kept)':'')+'.',j.saved.length||j.kept.length?'ok':'err');preview()});
+$('w_stats').onclick=()=>webBusy($('w_stats'),'Reading\u2026',async()=>{
+ const sd=$('w_side').value,j=await (await fetch('/api/web_season?side='+sd+'&url='+encodeURIComponent($('w_url').value.trim()),{method:'POST'})).json(),R=$('w_result');R.innerHTML='';
+ if(!j.ok){toast(j.error,'err');R.textContent=j.error;R.className='hint err';return}
+ R.className='hint';R.textContent='Loaded '+j.players+' players and '+j.columns+' stat columns from '+j.url;
+ if(j.checks.length)R.appendChild(checkList(j.checks,'Possible mistakes'));
+ await poll();fillInsp();preview();
+ toast('Loaded '+j.players+' players from the web'+(j.checks.length?' - '+j.checks.length+' possible mistake'+(j.checks.length>1?'s':'')+' found, see Settings':'')+'.',j.checks.length?'info':'ok',j.checks.length?8000:3500)});
 $('btnSeason').onclick=()=>$('fileSeason').click();
 $('fileSeason').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
  try{const r=await fetch('/api/upload?kind=season&side='+$('ss_side').value+'&name='+encodeURIComponent(f.name),{method:'POST',body:f});const j=await r.json();
-  if(!j.ok){toast(j.error||'Upload failed','err');return}await poll();fillInsp();preview();toast('Loaded '+j.players+' players and '+j.columns+' stat columns.')}
+  if(!j.ok){toast(j.error||'Upload failed','err');return}await poll();fillInsp();preview();toast('Loaded '+j.players+' players and '+j.columns+' stat columns.'+((j.checks||[]).length?' '+j.checks.length+' possible mistake'+(j.checks.length>1?'s':'')+' found - see Settings.':''),(j.checks||[]).length?'info':'ok',(j.checks||[]).length?8000:3500)}
  catch(err){toast('Upload failed - is the app still running?','err')}};
-function renderSettings(){const p=S.project;renderSeason();$('s_logo').value=p.logo_dir||'';buildLogoSels();$('s_feed').value=p.feed_url;$('s_int').value=p.interval;$('s_out').value=p.output_dir;$('s_our').value=p.our_team;$('s_hs').value=p.headshot_dir||''}
+function renderSettings(){const p=S.project;renderSeason();webFill();$('s_logo').value=p.logo_dir||'';buildLogoSels();$('s_feed').value=p.feed_url;$('s_int').value=p.interval;$('s_out').value=p.output_dir;$('s_our').value=p.our_team;$('s_hs').value=p.headshot_dir||''}
 function buildAll(){renderList();renderGraphic();renderSettings();buildFonts();sel=null;fillInsp();preview()}
 
 $('gname').oninput=e=>{cur().name=e.target.value||'Graphic';renderList();fileLabel();save()};
@@ -2829,13 +3267,13 @@ function renderStatus(){
 }
 async function poll(){
  try{S.status=await (await fetch('/api/status')).json();offline=false;
-  const sig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);
-  if(sig!==lastSig){lastSig=sig;buildLogoSels();renderSeason();buildPlayerSel($('gplayer'),'(none)',cur().player||'');if(!dragging)fillInsp()}
+  const sig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season,S.status.web_sites,S.status.team_ids]);
+  if(sig!==lastSig){lastSig=sig;buildLogoSels();renderSeason();webFill();buildPlayerSel($('gplayer'),'(none)',cur().player||'');if(!dragging)fillInsp()}
   if(S.status.last!==lastFetch){lastFetch=S.status.last;if(!dragging)preview()}
   const ne=ndiErr(),pp=JSON.stringify(S.status.popups||[]);if(ne!==poll.ne||pp!==poll.pp){poll.ne=ne;poll.pp=pp;renderList();popInfo()}
   liveVal();renderStatus();ndiInfo()}catch(e){offline=true;renderStatus()}
 }
-(async()=>{S=await (await fetch('/api/state')).json();lastSig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);lastFetch=S.status.last;poll.ne=ndiErr();poll.pp=JSON.stringify(S.status.popups||[]);buildAll();histInit();renderStatus();setInterval(poll,2000)})();
+(async()=>{S=await (await fetch('/api/state')).json();lastSig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season,S.status.web_sites,S.status.team_ids]);lastFetch=S.status.last;poll.ne=ndiErr();poll.pp=JSON.stringify(S.status.popups||[]);buildAll();histInit();renderStatus();setInterval(poll,2000)})();
 </script></body></html>
 """
 
