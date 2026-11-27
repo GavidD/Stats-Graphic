@@ -1839,169 +1839,395 @@ class Handler(BaseHTTPRequestHandler):
 #  USER INTERFACE (served to your browser)
 # ======================================================================
 PAGE = r"""<!doctype html>
-<html><head><meta charset="utf-8"><title>Stat Graphics</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stat Graphics</title>
 <style>
-:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--tx:#e8eaf0;--mut:#8b93a7;--acc:#4c8dff;--ok:#3ecf8e;--bad:#ff6b6b}
+/* ---------- design tokens ---------- */
+:root{color-scheme:dark;
+ --bg:#0d0f13;--surface:#15181e;--surface-2:#1c2029;--surface-3:#262b36;--field:#0f1217;--stagebg:#0a0b0e;
+ --line:#262b35;--line-2:#363c49;--line-3:#4a5262;
+ --tx:#e8eaef;--tx-2:#aeb5c4;--tx-3:#8b93a5;
+ --acc:#2f6fe4;--acc-hi:#5b96ff;--acc-soft:rgba(91,150,255,.16);
+ --ok:#35c47c;--ok-bg:#12321f;--warn:#f2b441;--warn-bg:#3a2e12;--bad:#ff6b6b;--bad-bg:#4a1c22;--bad-line:#7a2e36;
+ --sel:#3d8bff;--guide:#ff2bd6;
+ --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;
+ --r1:4px;--r2:6px;--r3:10px;
+ --fs-xs:11px;--fs-sm:12px;--fs:13px;--fs-lg:15px;
+ --ctl:30px;--hdr:56px;--left:260px;--right:300px;--drawer:340px;
+ --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+ --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);height:53px}
-h1{font-size:15px;margin:0;font-weight:600;margin-right:6px}
-#status{flex:1;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:7px}
-.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.err{color:var(--bad)}
-button,select,input{font:inherit;color:var(--tx)}
-button{background:#232836;border:1px solid var(--line);border-radius:6px;padding:6px 11px;cursor:pointer}
-button:hover{background:#2b3144}button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
-button.danger:hover{background:#4a2327}
-input,select{background:#0f1218;border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%}
-input[type=color]{padding:2px;height:30px}
-label{display:block;color:var(--mut);font-size:11px;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.04em}
-hr{border:0;border-top:1px solid var(--line);margin:16px 0 4px}
-.mut{color:var(--mut);font-size:11px;margin-top:5px}
-.row{display:flex;gap:6px;margin-top:8px}.row>*{flex:1}
-main{display:grid;grid-template-columns:260px 1fr 300px;height:calc(100% - 53px)}
-aside{padding:14px;overflow:auto;background:var(--panel)}
-#left{border-right:1px solid var(--line)}#right{border-left:1px solid var(--line)}
-.g{padding:7px 9px;border-radius:6px;cursor:pointer;margin-bottom:3px;display:flex;align-items:center;gap:6px}.g .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ndi{font-size:10px;font-weight:700;padding:2px 6px;border-radius:9px;border:1px solid #3a4152;color:#8b93a7;background:transparent}.ndi.on{background:var(--ok);border-color:var(--ok);color:#06210f}.g:hover{background:#232836}.g.act{background:var(--acc);color:#fff}
-.fh{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;cursor:pointer;color:var(--mut);font-weight:600;margin-top:4px}
-.fh:hover{background:#232836}.fh.over{outline:2px dashed var(--acc)}.fh .x{margin-left:auto;opacity:.6}.fh .x+.x{margin-left:4px}.fh .x:hover{opacity:1;color:var(--tx)}.fn{color:var(--tx)}.kid{margin-left:14px}
-#center{display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--tx);font:var(--fs)/1.4 var(--font);display:grid;grid-template-rows:var(--hdr) minmax(0,1fr);overflow:hidden;-webkit-font-smoothing:antialiased}
+h1,h2,p{margin:0}
+.sp{flex:1}
+
+/* ---------- controls ---------- */
+button,select,input,textarea{font:inherit;color:inherit}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--acc-hi);outline-offset:2px}
+button{height:var(--ctl);padding:0 12px;border-radius:var(--r2);border:1px solid var(--line-2);background:var(--surface-2);color:var(--tx);cursor:pointer;
+ display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font-weight:500;line-height:1}
+button:hover{background:var(--surface-3);border-color:var(--line-3)}
+button:active{background:var(--line-2)}
+button:disabled{opacity:.45;cursor:default}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.pri:hover{background:#3b7bf0;border-color:#3b7bf0}
+button.danger{color:var(--bad)}
+button.danger:hover{background:var(--bad-bg);border-color:var(--bad-line)}
+button.ghost{background:transparent;border-color:transparent}
+button.ghost:hover{background:var(--surface-2);border-color:var(--line-2)}
+button.icon{width:var(--ctl);padding:0}
+button.sm{height:24px;padding:0 8px;font-size:var(--fs-sm)}
+button.wide{width:100%}
+button.warnb{border-color:var(--warn);color:var(--warn)}
+input,select,textarea{height:var(--ctl);width:100%;min-width:0;background:var(--field);border:1px solid var(--line-2);border-radius:var(--r2);padding:0 8px;color:var(--tx)}
+select{padding-right:4px;cursor:pointer}
+textarea{height:auto;padding:6px 8px;resize:vertical;line-height:1.45}
+input:hover,select:hover,textarea:hover{border-color:var(--line-3)}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc-hi);outline-offset:-1px;border-color:var(--acc-hi)}
+input[type=number]{font-variant-numeric:tabular-nums}
+input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--acc-hi);flex:none;cursor:pointer}
+input[type=color]{padding:3px;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
+.mono{font-family:var(--mono);font-size:var(--fs-sm)}
+.f{display:flex;flex-direction:column;gap:5px;min-width:0}
+.f>label,.lab{font-size:var(--fs-sm);color:var(--tx-2);font-weight:500;display:flex;align-items:center;gap:6px}
+.stack>*+*{margin-top:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.hint{font-size:var(--fs-xs);color:var(--tx-3);line-height:1.45}
+.hint b{color:var(--tx-2);font-weight:600}
+.hint.err,.err{color:var(--bad)}
+.check{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--tx);font-size:var(--fs);min-height:var(--ctl)}
+.sec-h{font-size:var(--fs-xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx-3)}
+kbd{font:600 11px/1 var(--font);background:var(--surface-3);border:1px solid var(--line-3);border-bottom-width:2px;border-radius:4px;padding:2px 5px;color:var(--tx)}
+.note{font-size:var(--fs-sm);line-height:1.4;padding:6px 8px;border-radius:var(--r2);border:1px solid var(--line-2);background:var(--surface-2);color:var(--tx-2)}
+.note:empty{display:none}
+.note.ok{border-color:#1f5a3a;background:var(--ok-bg);color:#bdf0d3}
+.note.warn{border-color:#6a5220;background:var(--warn-bg);color:#ffe0a3}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:8px;padding:0 12px 0 16px;border-bottom:1px solid var(--line);background:var(--surface);min-width:0}
+header h1{font-size:var(--fs-lg);font-weight:650;letter-spacing:-.01em;margin-right:6px;white-space:nowrap}
+.health{flex:1 1 auto;min-width:120px;display:flex;align-items:center;gap:10px;padding:5px 10px;border-radius:var(--r3);border:1px solid var(--line);background:var(--bg);height:44px;overflow:hidden}
+.health .hl{min-width:0;flex:1}
+.health .l1,.health .l2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.health .l1{font-size:var(--fs);color:var(--tx-2)}
+.health .l1 b{color:var(--tx);font-weight:650;margin-right:6px}
+.health .l2{font-size:var(--fs-xs);color:var(--tx-3);margin-top:1px}
+.health.bad{border-color:var(--bad-line);background:var(--bad-bg)}
+.health.bad .l1 b,.health.bad .l2{color:#ffd0d0}
+.health.warn{border-color:#5e4a1c}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--tx-3);flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(53,196,124,.18)}
+.dot.warn{background:var(--warn)}
+.dot.bad{background:var(--bad);box-shadow:0 0 0 3px rgba(255,107,107,.25)}
+.hctl{display:flex;align-items:center;gap:6px}
+.hctl label{font-size:var(--fs-sm);color:var(--tx-2);white-space:nowrap}
+#h_opp{width:170px}
+.badge{font-size:var(--fs-xs);font-weight:600;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.badge.bad{background:var(--bad-bg);color:#ffd0d0;border:1px solid var(--bad-line)}
+.savechip{min-width:92px;height:var(--ctl);font-size:var(--fs-sm);color:var(--tx-3);background:transparent;border-color:transparent;padding:0 8px}
+.savechip:disabled{opacity:1;cursor:default}
+.savechip.busy{color:var(--tx-2)}
+.savechip.err{background:var(--bad);border-color:var(--bad);color:#2a0507;font-weight:700}
+.savechip.err:hover{background:#ff8585}
+.ico{width:16px;height:16px;flex:none}
+
+/* ---------- three zones ---------- */
+main{display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right);min-height:0}
+body.set-open main{grid-template-columns:var(--left) minmax(0,1fr) var(--drawer)}
+body.set-open #right{display:none}
+#settings{display:none}
+body.set-open #settings{display:flex}
+aside{background:var(--surface);min-height:0;min-width:0}
+#left{border-right:1px solid var(--line);display:flex;flex-direction:column}
+#right,#settings{border-left:1px solid var(--line)}
+#right{overflow-y:auto}
+
+/* ---------- left: graphics list ---------- */
+.lhead{display:flex;align-items:center;gap:6px;padding:12px 12px 8px}
+#glist{flex:1 1 auto;min-height:96px;overflow-y:auto;padding:0 8px 8px}
+.g{display:flex;align-items:center;gap:6px;height:32px;padding:0 6px 0 10px;border-radius:var(--r2);cursor:pointer;margin-bottom:1px;position:relative;color:var(--tx)}
+.g .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g:hover{background:var(--surface-2)}
+.g.act{background:var(--acc-soft);color:#fff;font-weight:600}
+.g.act::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--acc-hi)}
+.g.kid{margin-left:14px}
+.g:focus-visible{outline-offset:-2px}
+.ndi{height:20px;font-size:10px;font-weight:700;letter-spacing:.04em;padding:0 7px;border-radius:99px;border:1px solid var(--line-3);color:var(--tx-3);background:transparent}
+.ndi:hover{background:var(--surface-3)}
+.ndi.on{background:var(--ok);border-color:var(--ok);color:#05210f}
+.ndi.on:hover{background:#4ad48d}
+.ndi.err{background:var(--bad-bg);border-color:var(--bad);color:#ffd0d0}
+.fh{display:flex;align-items:center;gap:2px;margin-top:6px;border-radius:var(--r2)}
+.fh.over{outline:2px dashed var(--acc-hi)}
+.fh .ftog{flex:1;justify-content:flex-start;background:transparent;border-color:transparent;color:var(--tx-2);font-weight:600;padding:0 6px;height:28px;min-width:0}
+.fh .ftog:hover{background:var(--surface-2)}
+.fh .ftog .fn{color:var(--tx);overflow:hidden;text-overflow:ellipsis}
+.fh .cnt{color:var(--tx-3);font-weight:500;font-size:var(--fs-xs)}
+.fh .car{width:12px;color:var(--tx-3)}
+.fh .x{width:24px;height:24px;padding:0;background:transparent;border-color:transparent;color:var(--tx-3);opacity:0}
+.fh:hover .x,.fh:focus-within .x{opacity:1}
+.fh .x:hover{color:var(--tx);background:var(--surface-3)}
+.fh .x.del:hover{color:var(--bad)}
+#gpanel{flex:0 1 auto;max-height:64%;overflow-y:auto;border-top:1px solid var(--line);padding:12px 12px 14px;background:var(--surface)}
+
+/* ---------- center: canvas ---------- */
+#center{position:relative;display:flex;align-items:center;justify-content:center;padding:16px 16px 30px;overflow:hidden;background:var(--stagebg);min-width:0}
 #stage{position:relative;line-height:0;background-color:#fff;
  background-image:linear-gradient(45deg,#cfd3da 25%,transparent 25%),linear-gradient(-45deg,#cfd3da 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#cfd3da 75%),linear-gradient(-45deg,transparent 75%,#cfd3da 75%);
- background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0;box-shadow:0 0 0 1px var(--line)}
-#stage.drop{outline:3px dashed var(--acc)}
-#pv{display:block;max-width:calc(100vw - 640px);max-height:calc(100vh - 110px);min-width:320px;user-select:none}
+ background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0;box-shadow:0 0 0 1px var(--line-2),0 10px 40px rgba(0,0,0,.5)}
+#stage.drop{outline:3px dashed var(--acc-hi);outline-offset:4px}
+#pv{display:block;max-width:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 #handles{position:absolute;inset:0}
-.h{position:absolute;border:1px dashed rgba(76,141,255,.8);cursor:move;touch-action:none}
-.h.sel{border:2px solid var(--acc);background:rgba(76,141,255,.18)}
+.h{position:absolute;cursor:move;touch-action:none;border:1px dashed rgba(255,255,255,.75);outline:1px solid rgba(0,0,0,.32)}
+.h:hover{border:1px solid var(--sel);outline-color:rgba(255,255,255,.8)}
+.h.sel{border:2px solid var(--sel);outline:1px solid rgba(255,255,255,.95);background:rgba(61,139,255,.12)}
 #selui,#marq{position:absolute;inset:0;pointer-events:none}
-#marq{display:none;inset:auto;border:1px solid var(--acc);background:rgba(76,141,255,.15)}
-#selui .gb{position:absolute;border:1px solid var(--acc);pointer-events:none}
-#selui .grip{position:absolute;width:11px;height:11px;margin:-6px 0 0 -6px;background:#fff;border:2px solid var(--acc);border-radius:2px;pointer-events:auto;touch-action:none}
-#selui .guide{position:absolute;background:#ff3df0;pointer-events:none}
-#hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#555;font-size:18px;line-height:1.4;pointer-events:none;text-align:center}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.note{color:#f0c36d;font-size:11px;margin-top:6px}
+#marq{display:none;inset:auto;border:1px dashed #fff;outline:1px solid rgba(0,0,0,.55);background:rgba(61,139,255,.16)}
+#selui .gb{position:absolute;border:1px solid var(--sel);box-shadow:0 0 0 1px rgba(255,255,255,.85),0 0 0 2px rgba(0,0,0,.25);pointer-events:none}
+#selui .grip{position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;background:#fff;border:2px solid var(--sel);border-radius:2px;
+ box-shadow:0 0 0 1px rgba(0,0,0,.35);pointer-events:auto;touch-action:none}
+#selui .grip::before{content:"";position:absolute;inset:-8px}
+#selui .grip:hover{background:var(--sel)}
+#selui.rz .grip{display:none}
+#selui .guide{position:absolute;background:var(--guide);box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none;z-index:2}
+#selui .rd{position:absolute;transform:translate(-50%,10px);background:rgba(10,12,16,.9);color:#fff;font:600 11px/1 var(--font);padding:5px 7px;border-radius:4px;
+ white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums;z-index:3;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
+#hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;line-height:1.4}
+.hcard{pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 22px;border-radius:var(--r3);background:rgba(13,15,19,.88);color:var(--tx);text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.hcard b{font-size:var(--fs-lg)}
+.hcard span{color:var(--tx-2);font-size:var(--fs-sm)}
+#cbar{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:var(--fs-xs);color:var(--tx-3);pointer-events:none;font-variant-numeric:tabular-nums}
+
+/* ---------- right: inspector ---------- */
+.addbar{display:flex;align-items:center;gap:6px;padding:12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surface);z-index:2}
+.addbar .sec-h{margin-right:2px}
+.addbar button{flex:1;padding:0 6px}
+.empty{padding:20px 16px}
+.empty .etitle{font-weight:600;font-size:var(--fs);margin-bottom:6px}
+.empty .hint{font-size:var(--fs-sm);margin-bottom:12px}
+.ihead{display:flex;align-items:center;gap:6px;padding:12px 12px 10px}
+.ihead .kind{font-weight:650;font-size:var(--fs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.sec{border-top:1px solid var(--line)}
+details.sec>summary{list-style:none;display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;cursor:pointer;font-weight:600;font-size:var(--fs-sm);color:var(--tx);user-select:none}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec>summary::before{content:"";width:6px;height:6px;border-right:1.5px solid var(--tx-3);border-bottom:1.5px solid var(--tx-3);transform:rotate(-45deg);margin:0 2px 0 1px;flex:none}
+details.sec[open]>summary::before{transform:rotate(45deg);margin-top:-3px}
+details.sec>summary:hover{background:var(--surface-2)}
+details.sec>summary:focus-visible{outline-offset:-2px}
+details.sec>summary .tag{margin-left:auto;font-size:var(--fs-xs);font-weight:500;color:var(--tx-3)}
+details.sec>.body{padding:2px 12px 16px}
+.pad{padding:0 12px 16px}
+.live{font-size:var(--fs-xs);color:var(--tx-3)}
+#calcBox .formula{border:1px solid var(--line-2);border-radius:var(--r3);padding:10px;background:var(--bg)}
+#i_formula{font-family:var(--mono);font-size:var(--fs);min-height:52px}
+.lnk{height:auto;padding:0;background:none;border:0;color:var(--acc-hi);font-weight:500;font-size:var(--fs-xs)}
+.lnk:hover{background:none;text-decoration:underline}
+
+/* ---------- settings drawer ---------- */
+#settings{flex-direction:column;min-height:0}
+.dhead{display:flex;align-items:center;gap:8px;height:48px;padding:0 8px 0 16px;border-bottom:1px solid var(--line);flex:none}
+.dhead span{font-weight:650;font-size:var(--fs-lg)}
+.dbody{overflow-y:auto;padding:4px 16px 24px}
+.grp{padding:14px 0 16px;border-bottom:1px solid var(--line)}
+.grp:last-child{border-bottom:0}
+.grp h2{font-size:var(--fs-xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx-3);margin-bottom:10px}
+#ssInfo div{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--tx-2);padding:3px 0}
+
+/* ---------- toasts + popovers ---------- */
+#toasts{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);display:flex;flex-direction:column-reverse;gap:6px;align-items:center;z-index:30;pointer-events:none;width:min(560px,calc(100% - 32px))}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:10px;max-width:100%;background:var(--surface-3);border:1px solid var(--line-3);border-left:4px solid var(--ok);
+ padding:8px 6px 8px 12px;border-radius:var(--r2);box-shadow:0 8px 28px rgba(0,0,0,.5);animation:tin .14s ease-out}
+.toast.err{border-left-color:var(--bad);background:#3a1b20}
+.toast.info{border-left-color:var(--acc-hi)}
+.toast .tx{flex:1;min-width:0}
+.toast button{width:24px;height:24px;padding:0;background:transparent;border-color:transparent;color:var(--tx-2)}
+@keyframes tin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#pop{position:fixed;z-index:50;width:320px;max-width:calc(100vw - 24px);background:var(--surface-2);border:1px solid var(--line-3);border-radius:var(--r3);
+ box-shadow:0 12px 40px rgba(0,0,0,.55);padding:14px}
+#pop .pt{font-weight:650;margin-bottom:6px;overflow-wrap:anywhere}
+#pop .pm{color:var(--tx-2);font-size:var(--fs-sm);margin-bottom:10px;white-space:pre-line}
+#pop .pm:empty{display:none}
+#pop .pb>*+*{margin-top:8px}
+#pop .perr{color:var(--bad);font-size:var(--fs-sm);margin-top:6px}
+#pop .pbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+#pop button.pri.danger{background:var(--bad);border-color:var(--bad);color:#2a0507}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:7px 12px;font-size:var(--fs-sm);color:var(--tx-2);align-items:center}
+.keys>span:nth-child(odd){white-space:nowrap;text-align:right}
+
+/* ---------- responsive ---------- */
+@media (max-width:1599px){:root{--left:240px;--right:292px;--drawer:330px}}
+@media (max-width:1439px){:root{--left:224px;--right:284px;--drawer:320px}#h_opp{width:150px}.hctl label .long{display:none}}
+@media (max-width:1300px){.health{min-width:90px}header h1{font-size:var(--fs)}#btnOpen .lbl{display:none}#btnOpen{width:var(--ctl);padding:0}}
+@media (max-width:1150px){:root{--left:200px;--right:264px;--drawer:300px}header h1{display:none}}
+@media (max-height:820px){#left{overflow-y:auto}#glist{flex:none;overflow:visible;min-height:0}#gpanel{max-height:none;overflow:visible}}
+@media (min-width:1800px){:root{--left:280px;--right:320px;--drawer:360px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
 <header>
- <h1>Stat Graphics</h1><div id="status"></div>
- <label style="margin:0;white-space:nowrap">Opponent logo</label><select id="h_opp" style="width:190px"></select><span id="saved" class="mut" style="margin:0 6px;white-space:nowrap"></span>
- <button id="btnRun">Pause</button><button id="btnNow" class="pri">Update now</button><button id="btnOpen">Open output folder</button>
+ <h1>Stat Graphics</h1>
+ <div id="health" class="health" role="status" aria-live="polite" title="">
+  <span id="hDot" class="dot"></span>
+  <div class="hl"><div class="l1"><b id="hState">Starting&hellip;</b><span id="hAge"></span></div><div id="status" class="l2"></div></div>
+ </div>
+ <span id="ndiBadge" class="badge bad" hidden></span>
+ <div class="hctl"><label for="h_opp">Opp<span class="long">onent</span> logo</label><select id="h_opp"></select></div>
+ <button id="btnNow" class="pri" title="Fetch the feed and update every graphic now">Update now</button>
+ <button id="btnRun" title="Pause or resume automatic updates">Pause</button>
+ <span role="status"><button id="saved" class="savechip" disabled>&#10003; Saved</button></span>
+ <button id="btnOpen" title="Open output folder" aria-label="Open output folder"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3.2l1.5 1.5H13A1.5 1.5 0 0 1 14.5 4.5v8A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5V3zm1.5-.2a.3.3 0 0 0-.3.3v1.4h10.6v-.1a.3.3 0 0 0-.3-.3H7.2L5.7 2.8H3zm-.3 2.9v6.8c0 .2.1.3.3.3h10c.2 0 .3-.1.3-.3V5.7H2.7z"/></svg><span class="lbl">Output folder</span></button>
+ <button id="btnSettings" class="icon" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settings"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M9.4 1l.3 1.8c.4.1.8.3 1.1.5l1.5-1 2 2-1.1 1.5c.2.3.4.7.5 1.1l1.8.3v2.8l-1.8.3c-.1.4-.3.8-.5 1.1l1.1 1.5-2 2-1.5-1.1c-.3.2-.7.4-1.1.5L9.4 15H6.6l-.3-1.8c-.4-.1-.8-.3-1.1-.5l-1.5 1.1-2-2 1.1-1.5c-.2-.3-.4-.7-.5-1.1L.5 9.4V6.6l1.8-.3c.1-.4.3-.8.5-1.1L1.7 3.7l2-2 1.5 1.1c.3-.2.7-.4 1.1-.5L6.6 1h2.8zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></button>
+ <button id="btnKeys" class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
 </header>
 <main>
- <aside id="left">
-  <label style="margin-top:0">Graphics</label><div id="glist"></div>
-  <div class="row"><button id="gNew">+ New</button><button id="gFolder">+ Folder</button></div>
-  <div class="row"><button id="gDup">Duplicate</button><button id="gDel" class="danger">Delete</button></div>
-  <label>Graphic name</label><input id="gname"><div class="mut" id="gfile"></div>
-  <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="gndi" style="width:auto"> Send this graphic over NDI</label>
-  <div class="mut" id="gndiinfo"></div>
-  <label>Folder</label><select id="gfolder"></select>
-  <label>Background image</label>
-  <button id="btnBg" style="width:100%">Choose image&hellip;</button><input type="file" id="fileBg" accept="image/*" hidden>
-  <div class="mut">Or drag an image anywhere onto this window. Use a PNG to keep transparency.</div>
-  <hr>
-  <label>Player for this graphic</label><select id="gplayer"></select>
-  <div class="mut">Player stats and headshots use this player unless an item picks its own. Change it any time to change who is on air.</div>
-  <button id="gAll" style="width:100%;margin-top:8px">Make a card for every player&hellip;</button>
-  <hr>
-  <label>Stats feed URL</label><input id="s_feed">
-  <label>Refresh every (seconds)</label><input id="s_int" type="number" min="5">
-  <label>Output folder</label><input id="s_out">
-  <label>&ldquo;Our team&rdquo; keywords</label><input id="s_our">
-  <div class="mut">Matched against team id or name, so &ldquo;Our team&rdquo; always means you, home or away.</div>
-  <label>Headshot folder</label><input id="s_hs">
-  <div class="row"><button id="btnHs">Add headshots&hellip;</button><button id="btnHsOpen">Open folder</button></div>
-  <input type="file" id="fileHs" accept="image/*" multiple hidden>
-  <label>Logo folder</label><input id="s_logo">
-  <div class="row"><button id="btnLogo">Add logos&hellip;</button><button id="btnLogoOpen">Open folder</button></div>
-  <input type="file" id="fileLogo" accept="image/*" multiple hidden>
-  <div class="mut">Name each logo after the team's id or name (e.g. <b>BDN.png</b> or <b>Brandon.png</b>) and <b>Auto</b> picks it for you, or choose one from the <b>Opponent logo</b> list at the top. Transparent PNGs work best.</div>
-  <label>Our team logo</label><select id="s_ourlogo"></select>
-  <label>Season stats (PDF)</label>
-  <div class="two"><select id="ss_side"><option value="U">Our team</option><option value="O">Opponent</option></select><button id="btnSeason">Upload PDF&hellip;</button></div>
-  <input type="file" id="fileSeason" accept="application/pdf,.pdf" hidden>
-  <div id="ssInfo" class="mut"></div>
-  <div class="mut">Upload the &ldquo;Overall Statistics&rdquo; PDF for a team. Then choose <b>Season stats (PDF)</b> under Show and pick a player. Players are matched by jersey number.</div>
-  <div class="mut">Name photos by jersey number: <b>13.png</b>. Your team: put them in the folder. Opponents: use a subfolder named after their team ID (e.g. <b>REG/13.png</b>). An optional <b>default.png</b> fills in for missing photos.</div>
+ <aside id="left" aria-label="Graphics">
+  <div class="lhead"><span class="sec-h">Graphics</span><span class="sp"></span><button id="gNew" class="sm" title="New empty graphic">+ New</button><button id="gFolder" class="sm" title="New folder">+ Folder</button></div>
+  <div id="glist"></div>
+  <div id="gpanel" class="stack">
+   <div class="sec-h">This graphic</div>
+   <div class="f"><label for="gname">Name</label><input id="gname" autocomplete="off" spellcheck="false"><div class="hint" id="gfile"></div></div>
+   <div class="f"><label for="gplayer">Player</label><select id="gplayer"></select><div class="hint">Change it any time to change who is on air. Items use this player unless they pick their own.</div></div>
+   <div class="f"><label for="gfolder">Folder</label><select id="gfolder"></select></div>
+   <div class="f"><span class="lab">Background image</span><button id="btnBg" title="Or drag an image anywhere onto this window. Use a PNG to keep transparency.">Choose image&hellip;</button><div class="hint">Or drop an image anywhere on the window. PNG keeps transparency.</div></div>
+   <input type="file" id="fileBg" accept="image/*" hidden>
+   <div class="f"><label class="check" for="gndi"><input type="checkbox" id="gndi">Send this graphic over NDI</label><div class="hint" id="gndiinfo"></div></div>
+   <button id="gAll" class="wide">Make a card for every player&hellip;</button>
+   <div class="two"><button id="gDup">Duplicate</button><button id="gDel" class="danger">Delete graphic</button></div>
+  </div>
  </aside>
- <section id="center"><div id="stage"><img id="pv" draggable="false"><div id="handles"></div><div id="selui"></div><div id="marq"></div>
-  <div id="hint">Drag a background image here</div></div></section>
- <aside id="right">
-  <div class="row" style="margin-top:0"><button id="tAdd" class="pri">+ Text</button><button id="tAddPh" class="pri">+ Headshot</button><button id="tAddLogo" class="pri">+ Logo</button></div>
-  <div id="inspEmpty" class="mut" style="margin-top:14px">Click a box on the preview, or add a new one. Drag boxes to position them (they snap to the center, the edges and each other; hold Alt to turn snapping off). Shift-click or drag a rectangle on empty space to select several. Drag the square grips to resize. Arrow keys nudge (Shift = 10px).</div>
+ <section id="center" aria-label="Preview">
+  <div id="stage"><img id="pv" alt="Preview of the selected graphic" draggable="false"><div id="handles"></div><div id="selui"></div><div id="marq"></div>
+   <div id="hint"><div class="hcard"><b>No background yet</b><span>Drag an image anywhere onto this window, or</span><button id="hintBg">Choose image&hellip;</button></div></div></div>
+  <div id="cbar"></div>
+  <div id="toasts" aria-live="polite"></div>
+ </section>
+ <aside id="right" aria-label="Item settings">
+  <div class="addbar"><span class="sec-h">Add</span><button id="tAdd">+ Text</button><button id="tAddPh">+ Headshot</button><button id="tAddLogo">+ Logo</button></div>
+  <div id="inspEmpty" class="empty">
+   <div class="etitle">Nothing selected</div>
+   <p class="hint">Click an item on the preview to edit it, or add one above. Shift-click, or drag a box on empty space, to select several.</p>
+   <button id="btnKeys2" class="sm">Keyboard shortcuts</button>
+  </div>
   <div id="multi" style="display:none">
-   <div class="mut" id="multiN" style="margin-top:14px"></div>
-   <div class="mut">Drag to move them together. Drag a grip on the outer box to resize them together (corners keep the shape, Shift = free).</div>
-   <label>Align to each other</label>
-   <div class="row"><button data-al="l">Left</button><button data-al="c">Center</button><button data-al="r">Right</button></div>
-   <div class="row"><button data-al="t">Top</button><button data-al="m">Middle</button><button data-al="b">Bottom</button></div>
-   <label>Center the group on the graphic</label>
-   <div class="row"><button class="cenH">Horizontally</button><button class="cenV">Vertically</button></div>
-   <div class="row"><button id="mDup">Duplicate</button><button id="mDel" class="danger">Delete</button></div>
+   <div class="ihead"><span class="kind" id="multiN"></span><span class="sp"></span><button id="mDup" class="sm">Duplicate</button><button id="mDel" class="sm danger">Delete</button></div>
+   <div class="pad stack">
+    <div class="f"><span class="lab">Align to each other</span>
+     <div class="three"><button data-al="l">Left</button><button data-al="c">Center</button><button data-al="r">Right</button>
+      <button data-al="t">Top</button><button data-al="m">Middle</button><button data-al="b">Bottom</button></div></div>
+    <div class="f"><span class="lab">Center the group on the graphic</span><div class="two"><button class="cenH">Horizontally</button><button class="cenV">Vertically</button></div></div>
+    <p class="hint">Drag any selected item to move them together. Drag a grip on the outer box to resize them together (corners keep the shape, <kbd>Shift</kbd> = free).</p>
+   </div>
   </div>
   <div id="insp" style="display:none">
-   <div id="srcBox">
-    <label>Show</label><select id="i_src">
-     <option value="G">Game</option><option value="U">Our team</option><option value="O">Opponent</option>
-     <option value="H">Home team</option><option value="V">Visitor team</option><option value="PL">Player</option><option value="PS">Season stats (PDF)</option>
-     <option value="CALC">Math (formula)</option><option value="CUSTOM">Custom text</option></select>
-    <select id="i_stat" style="margin-top:6px"></select><div class="mut" id="live"></div>
-    <div id="i_text_wrap"><label>Custom text</label><input id="i_text"></div>
-    <div id="calcBox" style="display:none">
-     <label>Formula</label><input id="i_formula" placeholder="U:tp / U:fga" spellcheck="false">
-     <div class="mut">Use + - * / ( ) and numbers, plus min() max() abs() round(). Pick a stat and press Insert to add it.</div>
-     <div class="two"><select id="c_src"><option value="U">Our team</option><option value="O">Opponent</option><option value="H">Home team</option><option value="V">Visitor team</option><option value="G">Game</option><option value="PL">Player</option><option value="PS">Season (PDF)</option></select><select id="c_stat"></select></div>
-     <button id="c_ins" style="width:100%;margin-top:6px">Insert stat into formula</button>
-     <div class="two"><div><label>Decimals</label><select id="i_dec"><option value="">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></div>
-      <div><label>Format</label><select id="i_cfmt"><option value="">Number</option><option value="percent">Percent (x100, adds %)</option></select></div></div>
-     <label style="display:flex;gap:8px;align-items:center;text-transform:none;font-size:13px;color:var(--tx)"><input id="i_lz" type="checkbox" style="width:auto">Drop the leading 0 (.333)</label>
+   <div class="ihead"><span class="kind" id="iKind">Text</span><span class="sp"></span><button id="tDup" class="sm">Duplicate</button><button id="tDel" class="sm danger">Delete</button></div>
+   <details class="sec" id="secContent" open><summary>Content</summary><div class="body stack">
+    <div id="srcBox" class="stack">
+     <div class="f"><label for="i_src">Show</label><select id="i_src">
+      <option value="G">Game</option><option value="U">Our team</option><option value="O">Opponent</option>
+      <option value="H">Home team</option><option value="V">Visitor team</option><option value="PL">Player</option><option value="PS">Season stats (PDF)</option>
+      <option value="CALC">Math (formula)</option><option value="CUSTOM">Custom text</option></select></div>
+     <div class="f" id="statWrap"><label for="i_stat">Stat</label><select id="i_stat"></select><div class="live" id="live"></div></div>
+     <div class="f" id="i_text_wrap"><label for="i_text">Custom text</label><input id="i_text"></div>
+     <div id="calcBox" class="stack" style="display:none">
+      <div class="formula stack">
+       <div class="f"><label for="i_formula">Formula</label><textarea id="i_formula" rows="2" placeholder="U:tp / U:fga" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea></div>
+       <div id="noteSlotCalc"></div>
+       <div class="hint">Use + - * / ( ) and numbers, plus min() max() abs() round(). Pick a stat below and press Insert to add it.</div>
+       <div class="f"><span class="lab">Insert a stat</span>
+        <div class="two"><select id="c_src" aria-label="Stat comes from"><option value="U">Our team</option><option value="O">Opponent</option><option value="H">Home team</option><option value="V">Visitor team</option><option value="G">Game</option><option value="PL">Player</option><option value="PS">Season (PDF)</option></select><select id="c_stat" aria-label="Stat to insert"></select></div>
+        <button id="c_ins" class="wide">Insert stat into formula</button></div>
+      </div>
+      <div class="two"><div class="f"><label for="i_dec">Decimals</label><select id="i_dec"><option value="">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></div>
+       <div class="f"><label for="i_cfmt">Format</label><select id="i_cfmt"><option value="">Number</option><option value="percent">Percent (x100, adds %)</option></select></div></div>
+      <label class="check" for="i_lz"><input id="i_lz" type="checkbox">Drop the leading 0 (.333)</label>
+     </div>
+     <div class="two"><div class="f"><label for="i_prefix">Text before</label><input id="i_prefix"></div><div class="f"><label for="i_suffix">Text after</label><input id="i_suffix"></div></div>
+     <div class="f"><label for="i_case">Letter case</label><select id="i_case"><option value="">As is</option><option value="upper">UPPERCASE</option><option value="lower">lowercase</option><option value="title">Title Case</option></select></div>
     </div>
-    <div class="two"><div><label>Before</label><input id="i_prefix"></div><div><label>After</label><input id="i_suffix"></div></div>
-    <label>Letter case</label><select id="i_case"><option value="">As is</option><option value="upper">UPPERCASE</option><option value="lower">lowercase</option><option value="title">Title Case</option></select>
-   </div>
-   <div id="plBox"><label>Player</label><select id="i_pl"></select></div>
-   <div id="fontBox">
-    <label>Font</label><select id="i_font"></select>
-    <div class="mut"><a href="#" id="addFont" style="color:var(--acc)">Add a font file&hellip;</a><input type="file" id="fileFont" accept=".ttf,.otf,.ttc" hidden></div>
-    <div class="two"><div><label>Size</label><input id="i_size" type="number" min="4"></div><div><label>Align</label>
+    <div id="plSlotText"><div id="plBox" class="f"><label for="i_pl">Player</label><select id="i_pl"></select></div></div>
+    <div id="noteSlotText"><div class="note" id="note" role="status"></div></div>
+   </div></details>
+   <details class="sec" id="secPic" open><summary>Picture</summary><div class="body stack" id="phBox">
+    <div class="f"><label for="i_psrc">Picture</label><select id="i_psrc"><option value="player">Player headshot</option><option value="opp_logo">Opponent logo</option><option value="our_logo">Our team logo</option></select></div>
+    <div id="plSlotPh"></div>
+    <div id="noteSlotPh"></div>
+    <div class="two"><div class="f"><label for="i_fit">Fit</label><select id="i_fit"><option value="cover">Fill (crop)</option><option value="contain">Fit inside</option></select></div>
+     <div class="f"><label for="i_focus">Vertical focus %</label><input id="i_focus" type="number" min="0" max="100"></div></div>
+    <div class="two"><div class="f"><label for="i_shape">Shape</label><select id="i_shape"><option value="rect">Rectangle</option><option value="rounded">Rounded</option><option value="circle">Circle / oval</option></select></div>
+     <div class="f"><label for="i_rad">Corner radius</label><input id="i_rad" type="number" min="0"></div></div>
+    <div class="two"><div class="f"><label for="i_bd">Border width</label><input id="i_bd" type="number" min="0"></div><div class="f"><label for="i_bdc">Border color</label><input id="i_bdc" type="color"></div></div>
+    <div class="two"><div class="f"><label for="i_op">Opacity %</label><input id="i_op" type="number" min="0" max="100"></div><div></div></div>
+   </div></details>
+   <details class="sec" id="secStyle" open><summary>Text style</summary><div class="body stack" id="fontBox">
+    <div class="f"><label for="i_font">Font <span class="sp"></span><button id="addFont" class="lnk" type="button">Add a font file&hellip;</button></label><select id="i_font"></select><input type="file" id="fileFont" accept=".ttf,.otf,.ttc" hidden></div>
+    <div class="two"><div class="f"><label for="i_size">Size</label><input id="i_size" type="number" min="4"></div><div class="f"><label for="i_align">Align</label>
      <select id="i_align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></div></div>
-    <div class="two"><div><label>Color</label><input id="i_color" type="color"></div><div><label>Outline color</label><input id="i_scolor" type="color"></div></div>
-    <div class="two"><div><label>Outline width</label><input id="i_stroke" type="number" min="0"></div><div></div></div>
-   </div>
-   <div id="phBox">
-    <label>Picture</label><select id="i_psrc"><option value="player">Player headshot</option><option value="opp_logo">Opponent logo</option><option value="our_logo">Our team logo</option></select>
-    <div class="two"><div><label>Width</label><input id="i_w" type="number" min="8"></div><div><label>Height</label><input id="i_h" type="number" min="8"></div></div>
-    <div class="two"><div><label>Fit</label><select id="i_fit"><option value="cover">Fill (crop)</option><option value="contain">Fit inside</option></select></div>
-     <div><label>Vertical focus %</label><input id="i_focus" type="number" min="0" max="100"></div></div>
-    <div class="two"><div><label>Shape</label><select id="i_shape"><option value="rect">Rectangle</option><option value="rounded">Rounded</option><option value="circle">Circle / oval</option></select></div>
-     <div><label>Corner radius</label><input id="i_rad" type="number" min="0"></div></div>
-    <div class="two"><div><label>Border width</label><input id="i_bd" type="number" min="0"></div><div><label>Border color</label><input id="i_bdc" type="color"></div></div>
-    <div class="two"><div><label>Opacity %</label><input id="i_op" type="number" min="0" max="100"></div><div></div></div>
-   </div>
-   <div class="note" id="note"></div>
-   <label style="display:flex;gap:8px;align-items:center;text-transform:none;font-size:13px;color:var(--tx)"><input id="i_sh" type="checkbox" style="width:auto">Drop shadow</label>
-   <div id="shBox" style="display:none">
-    <div class="two"><div><label>Shadow color</label><input id="i_shc" type="color"></div><div><label>Opacity %</label><input id="i_sho" type="number" min="0" max="100"></div></div>
-    <div class="two"><div><label>Offset X</label><input id="i_shx" type="number"></div><div><label>Offset Y</label><input id="i_shy" type="number"></div></div>
-    <div class="two"><div><label>Blur</label><input id="i_shb" type="number" min="0"></div><div><label>Spread</label><input id="i_shs" type="number" min="0" max="40"></div></div>
-   </div>
-   <div class="two"><div><label>X</label><input id="i_x" type="number"></div><div><label>Y</label><input id="i_y" type="number"></div></div>
-   <div class="mut">X/Y is the item's center (text: left/center/right edge, vertical middle).</div>
-   <div class="row"><button class="cenH">Center horizontally</button><button class="cenV">Center vertically</button></div>
-   <div class="row"><button id="tDup">Duplicate</button><button id="tDel" class="danger">Delete</button></div>
+    <div class="two"><div class="f"><label for="i_color">Color</label><input id="i_color" type="color"></div><div class="f"><label for="i_scolor">Outline color</label><input id="i_scolor" type="color"></div></div>
+    <div class="two"><div class="f"><label for="i_stroke">Outline width</label><input id="i_stroke" type="number" min="0"></div><div></div></div>
+   </div></details>
+   <details class="sec" id="secShadow"><summary>Shadow<span class="tag" id="shTag">Off</span></summary><div class="body stack">
+    <label class="check" for="i_sh"><input id="i_sh" type="checkbox">Drop shadow</label>
+    <div id="shBox" class="stack" style="display:none">
+     <div class="two"><div class="f"><label for="i_shc">Shadow color</label><input id="i_shc" type="color"></div><div class="f"><label for="i_sho">Opacity %</label><input id="i_sho" type="number" min="0" max="100"></div></div>
+     <div class="two"><div class="f"><label for="i_shx">Offset X</label><input id="i_shx" type="number"></div><div class="f"><label for="i_shy">Offset Y</label><input id="i_shy" type="number"></div></div>
+     <div class="two"><div class="f"><label for="i_shb">Blur</label><input id="i_shb" type="number" min="0"></div><div class="f"><label for="i_shs">Spread</label><input id="i_shs" type="number" min="0" max="40"></div></div>
+    </div>
+   </div></details>
+   <details class="sec" id="secPos" open><summary>Position &amp; size</summary><div class="body stack">
+    <div class="two"><div class="f"><label for="i_x">X</label><input id="i_x" type="number"></div><div class="f"><label for="i_y">Y</label><input id="i_y" type="number"></div></div>
+    <div class="two" id="whBox"><div class="f"><label for="i_w">Width</label><input id="i_w" type="number" min="8"></div><div class="f"><label for="i_h">Height</label><input id="i_h" type="number" min="8"></div></div>
+    <div class="hint" id="xyHint"></div>
+    <div class="two"><button class="cenH">Center horizontally</button><button class="cenV">Center vertically</button></div>
+   </div></details>
+  </div>
+ </aside>
+ <aside id="settings" aria-label="Settings">
+  <div class="dhead"><span>Settings</span><span class="sp"></span><button id="btnSetClose" class="icon ghost" aria-label="Close settings" title="Close (Esc)">&#10005;</button></div>
+  <div class="dbody">
+   <section class="grp stack"><h2>Stats feed</h2>
+    <div class="f"><label for="s_feed">Stats feed URL</label><input id="s_feed" class="mono" spellcheck="false" autocomplete="off"></div>
+    <div class="f"><label for="s_int">Refresh every (seconds)</label><input id="s_int" type="number" min="5"><div class="hint">Minimum 5. Use about 5 for volleyball so &ldquo;last point&rdquo; keeps up.</div></div>
+    <div class="f"><label for="s_our">&ldquo;Our team&rdquo; keywords</label><input id="s_our" spellcheck="false"><div class="hint">Matched against team id or name, so &ldquo;Our team&rdquo; always means you, home or away.</div></div>
+   </section>
+   <section class="grp stack"><h2>Output</h2>
+    <div class="f"><label for="s_out">Output folder</label><input id="s_out" class="mono" spellcheck="false"><div class="hint">Every graphic is saved here as a PNG. Folders become subfolders.</div></div>
+   </section>
+   <section class="grp stack"><h2>Logos</h2>
+    <div class="f"><label for="s_ourlogo">Our team logo</label><select id="s_ourlogo"></select></div>
+    <div class="f"><label for="s_logo">Logo folder</label><input id="s_logo" class="mono" spellcheck="false"></div>
+    <div class="two"><button id="btnLogo">Add logos&hellip;</button><button id="btnLogoOpen">Open folder</button></div>
+    <input type="file" id="fileLogo" accept="image/*" multiple hidden>
+    <div class="hint">Name each logo after the team's id or name (e.g. <b>BDN.png</b> or <b>Brandon.png</b>) and <b>Auto</b> picks it for you, or choose one from the <b>Opponent logo</b> list at the top. Transparent PNGs work best.</div>
+   </section>
+   <section class="grp stack"><h2>Headshots</h2>
+    <div class="f"><label for="s_hs">Headshot folder</label><input id="s_hs" class="mono" spellcheck="false"></div>
+    <div class="two"><button id="btnHs">Add headshots&hellip;</button><button id="btnHsOpen">Open folder</button></div>
+    <input type="file" id="fileHs" accept="image/*" multiple hidden>
+    <div class="hint">Name photos by jersey number: <b>13.png</b>. Your team: put them in the folder. Opponents: use a subfolder named after their team ID (e.g. <b>REG/13.png</b>). An optional <b>default.png</b> fills in for missing photos.</div>
+   </section>
+   <section class="grp stack"><h2>Season stats (PDF)</h2>
+    <div class="two"><select id="ss_side" aria-label="Season stats for"><option value="U">Our team</option><option value="O">Opponent</option></select><button id="btnSeason">Upload PDF&hellip;</button></div>
+    <input type="file" id="fileSeason" accept="application/pdf,.pdf" hidden>
+    <div id="ssInfo"></div>
+    <div class="hint">Upload the &ldquo;Overall Statistics&rdquo; PDF for a team. Then choose <b>Season stats (PDF)</b> under Show and pick a player. Players are matched by jersey number.</div>
+   </section>
   </div>
  </aside>
 </main>
+<div id="pop" role="dialog" aria-labelledby="popT" hidden><div class="pt" id="popT"></div><div class="pm" id="popM"></div><div class="pb" id="popB"></div><div class="perr" id="popE" hidden></div>
+ <div class="pbtns"><button id="popNo">Cancel</button><button id="popOk" class="pri">OK</button></div></div>
 <script>
-let S,gi=0,sel=null,ms=[],boxes=[],notes=[],lastSig='',lastFetch='',saveT,pvT,pvSeq=0,dirtyUI=false,dragging=false;
+let S,gi=0,sel=null,ms=[],boxes=[],notes=[],lastSig='',lastFetch='',saveT,pvT,pvSeq=0,dirtyUI=false,dragging=false,offline=false;
 const $=id=>document.getElementById(id);
 const cur=()=>S&&S.project.graphics[gi];
 const ids=()=>{const g=cur();if(!g||sel==null)return[];if(!ms.includes(sel))ms=[sel];ms=ms.filter(i=>g.items.some(x=>x.id===i));return ms};
 const selItems=()=>{const g=cur();return g?ids().map(i=>g.items.find(x=>x.id===i)).filter(Boolean):[]};
 const item=()=>{const g=cur();return g&&ids().length<=1?g.items.find(i=>i.id===sel):null};
-function setSel(list,primary){ms=list.slice();sel=ms.length?(primary||ms[ms.length-1]):null;markSel();fillInsp()}
+function setSel(list,primary){ms=list.slice();sel=ms.length?(primary||ms[ms.length-1]):null;if(ms.length)closeSettings();markSel();fillInsp()}
 const rid=()=>Math.random().toString(36).slice(2,9);
 const slug=n=>(n||'').replace(/[^A-Za-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'')||'graphic';
 const kindOf=it=>it.kind||'text';
@@ -2014,15 +2240,64 @@ const D_TXT={case:'',prefix:'',suffix:'',player:'',formula:'',decimals:'1',calc_
 const D_PH={photo_src:'player',player:'',w:600,h:600,fit:'cover',focus:30,shape:'rounded',radius:40,border:0,border_color:'#ffffff',opacity:100};
 const ensure=it=>{const D=kindOf(it)==='photo'?D_PH:D_TXT;for(const k in SH)if(it[k]===undefined)it[k]=SH[k];for(const k in D)if(it[k]===undefined)it[k]=D[k]};
 const cat=()=>(S.status&&S.status.catalog)||{game:[],team:[],player:[]};
+const store={get(k,d){try{const v=localStorage.getItem('sg.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('sg.'+k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- toasts + popovers (no blocking browser dialogs) ---------- */
+function toast(msg,kind,ms_,tag){
+ kind=kind||'ok';const t=document.createElement('div');t.className='toast '+kind;if(tag)t.dataset.tag=tag;t.setAttribute('role',kind==='err'?'alert':'status');
+ const x=document.createElement('span');x.className='tx';x.textContent=msg;const c=document.createElement('button');c.setAttribute('aria-label','Dismiss');c.textContent='✕';
+ const kill=()=>t.remove();c.onclick=kill;t.append(x,c);$('toasts').appendChild(t);
+ while($('toasts').children.length>4)$('toasts').firstChild.remove();
+ setTimeout(kill,ms_||(kind==='err'?9000:3500));
+}
+let popDone=null,popAnchor=null;
+function ask(o){
+ /* o: {anchor,title,msg,input,placeholder,ok,danger,body,validate,info} -> Promise(value | true | null) */
+ if(popDone)popDone(null);
+ const P=$('pop'),B=$('popB');$('popT').textContent=o.title||'';$('popM').textContent=o.msg||'';B.innerHTML='';$('popE').hidden=true;
+ let inp=null;if(o.input!==undefined){inp=document.createElement('input');inp.value=o.input;inp.placeholder=o.placeholder||'';inp.setAttribute('aria-label',o.title||'Name');B.appendChild(inp)}
+ if(o.body)B.appendChild(o.body);
+ const ok=$('popOk'),no=$('popNo');ok.textContent=o.ok||'OK';ok.className='pri'+(o.danger?' danger':'');no.textContent=o.info?'Close':'Cancel';ok.hidden=!!o.info;
+ P.style.width='';P.hidden=false;popAnchor=o.anchor||document.activeElement;place(P,popAnchor);
+ (inp||(o.info?no:(o.danger?no:ok))).focus();if(inp)inp.select();
+ return new Promise(res=>{
+  popDone=v=>{popDone=null;P.hidden=true;ok.onclick=no.onclick=null;document.removeEventListener('pointerdown',outside,true);
+   if(popAnchor&&popAnchor.focus&&document.contains(popAnchor))popAnchor.focus();res(v)};
+  const go=()=>{const v=inp?inp.value.trim():true;if(o.validate){const e=o.validate(v);if(e){$('popE').textContent=e;$('popE').hidden=false;(inp||ok).focus();return}}popDone(v)};
+  ok.onclick=go;no.onclick=()=>popDone(null);
+  if(inp)inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};
+  const outside=e=>{if(!P.contains(e.target))popDone(null)};setTimeout(()=>document.addEventListener('pointerdown',outside,true),0);
+ });
+}
+function place(P,a){
+ const r=a&&a.getBoundingClientRect?a.getBoundingClientRect():{left:innerWidth/2-160,right:innerWidth/2+160,top:innerHeight/3,bottom:innerHeight/3};
+ const w=P.offsetWidth,h=P.offsetHeight;let x=Math.min(Math.max(12,r.left),innerWidth-w-12),y=r.bottom+8;
+ if(y+h>innerHeight-12)y=Math.max(12,r.top-h-8);P.style.left=x+'px';P.style.top=y+'px';
+}
+document.addEventListener('keydown',e=>{if(popDone&&e.key==='Escape'){e.preventDefault();e.stopPropagation();popDone(null)}},true);
+function showKeys(anchor){
+ const d=document.createElement('div');d.className='keys';
+ const K=[['Click','Select an item'],['Shift / ⌘ / Ctrl + click','Add or remove from the selection'],['Drag on empty space','Select several'],['⌘ / Ctrl + A','Select every item'],
+  ['Esc','Deselect (closes popups and Settings first)'],['Arrow keys','Nudge 1 px'],['Shift + arrows','Nudge 10 px'],['Delete / Backspace','Delete the selected items'],
+  ['Drag','Move (snaps to center, edges, other items)'],['Hold Alt / Option','Turn snapping off while dragging'],['Drag a corner grip','Resize, keeping the shape'],['Shift + corner grip','Resize freely'],
+  ['Drop an image','Set the background (.ttf / .otf adds a font)']];
+ K.forEach(([k,t])=>{const a=document.createElement('span'),b=document.createElement('span');k.split(' + ').forEach((p,i)=>{if(i)a.append(' + ');const q=document.createElement('kbd');q.textContent=p;a.append(q)});b.textContent=t;d.append(a,b)});
+ ask({anchor,title:'Keyboard shortcuts',body:d,info:true});$('pop').style.width='420px';place($('pop'),anchor);
+}
+$('btnKeys').onclick=e=>showKeys(e.currentTarget);$('btnKeys2').onclick=e=>showKeys(e.currentTarget);
 
 /* ---------- saving ---------- */
-function save(){dirtyUI=true;$('saved').textContent='Saving\u2026';$('saved').classList.remove('err');clearTimeout(saveT);saveT=setTimeout(flush,250)}
+function setSaved(state,text,tip){const b=$('saved');b.className='savechip '+state;b.textContent=text;b.disabled=state!=='err';b.title=tip||''}
+function save(){dirtyUI=true;if(!$('saved').classList.contains('err'))setSaved('busy','Saving…');clearTimeout(saveT);saveT=setTimeout(flush,250)}
 async function flush(){
  clearTimeout(saveT);if(!dirtyUI)return;dirtyUI=false;
  try{const r=await fetch('/api/project',{method:'POST',body:JSON.stringify(S.project)});const j=await r.json();
-  if(j.ok)$('saved').textContent='\u2713 Saved '+j.saved;else throw new Error(j.error)}
- catch(e){dirtyUI=true;$('saved').textContent='SAVE FAILED';$('saved').classList.add('err')}
+  if(j.ok){setSaved('ok','\u2713 Saved '+j.saved,'All changes are saved to project.json');dropToasts('save')}else throw new Error(j.error)}
+ catch(e){dirtyUI=true;const was=$('saved').classList.contains('err');
+  setSaved('err','SAVE FAILED – retry','Your latest changes are NOT saved'+(e&&e.message?' ('+e.message+')':'')+'. Click to try again. They are also retried on your next change.');
+  if(!was)toast('SAVE FAILED: your latest changes are not saved yet. Click the red button at the top to retry.','err',15000,'save')}
 }
+$('saved').onclick=()=>{if(dirtyUI){setSaved('err','Retrying…');$('saved').classList.add('err');flush()}};
 addEventListener('pagehide',()=>{if(dirtyUI){navigator.sendBeacon('/api/project',new Blob([JSON.stringify(S.project)],{type:'application/json'}));dirtyUI=false}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
 
@@ -2035,10 +2310,17 @@ async function doPreview(){
  if(seq!==pvSeq||!r.ok)return;
  boxes=JSON.parse(r.headers.get('X-Boxes')||'[]');notes=JSON.parse(r.headers.get('X-Notes')||'[]');
  const url=URL.createObjectURL(await r.blob()),img=$('pv'),old=img.src;
- img.onload=()=>{if(!dragging)drawHandles();showNote();if(old.startsWith('blob:'))URL.revokeObjectURL(old)};
+ img.onload=()=>{fit();if(!dragging)drawHandles();showNote();if(old.startsWith('blob:'))URL.revokeObjectURL(old)};
  img.src=url;$('hint').style.display=g.background?'none':'flex';
 }
 const scale=()=>{const i=$('pv');return i.naturalWidth?i.clientWidth/i.naturalWidth:1};
+function fit(){
+ const img=$('pv'),c=$('center'),nw=img.naturalWidth,nh=img.naturalHeight;if(!nw||!nh)return;
+ const k=Math.max(.05,Math.min((c.clientWidth-32)/nw,(c.clientHeight-46)/nh)),w=Math.floor(nw*k)+'px',h=Math.floor(nh*k)+'px';
+ if(img.style.width!==w||img.style.height!==h){img.style.width=w;img.style.height=h}
+ $('cbar').textContent=nw+' × '+nh+' px · shown at '+Math.round(k*100)+'%';
+}
+new ResizeObserver(fit).observe($('center'));
 function drawHandles(){
  const h=$('handles');h.innerHTML='';const g=cur();if(!g)return;const k=scale();const on=ids();
  g.items.forEach((it,n)=>{const b=boxes[n];if(!b)return;const d=document.createElement('div');
@@ -2050,15 +2332,21 @@ function drawHandles(){
 function unionBox(its){const g=cur();let u=null;its.forEach(i=>{const b=boxes[g.items.indexOf(i)];if(!b)return;
  u=u?[Math.min(u[0],b[0]),Math.min(u[1],b[1]),Math.max(u[2],b[2]),Math.max(u[3],b[3])]:b.slice()});return u}
 const GRIPS=[['nw',0,0,'nwse-resize'],['n',.5,0,'ns-resize'],['ne',1,0,'nesw-resize'],['e',1,.5,'ew-resize'],['se',1,1,'nwse-resize'],['s',.5,1,'ns-resize'],['sw',0,1,'nesw-resize'],['w',0,.5,'ew-resize']];
-function paintSel(gb,gx,gy,noGrips){
- const u=$('selui');u.innerHTML='';const k=scale();
- if(gb){const d=document.createElement('div');d.className='gb';d.style.left=gb[0]*k+'px';d.style.top=gb[1]*k+'px';
-  d.style.width=(gb[2]-gb[0])*k+'px';d.style.height=(gb[3]-gb[1])*k+'px';u.appendChild(d);
-  if(!noGrips)GRIPS.forEach(([p,fx,fy,c])=>{const q=document.createElement('div');q.className='grip';
-   q.style.left=(gb[0]+(gb[2]-gb[0])*fx)*k+'px';q.style.top=(gb[1]+(gb[3]-gb[1])*fy)*k+'px';q.style.cursor=c;
-   q.onpointerdown=e=>startResize(e,p);u.appendChild(q)})}
- if(gx!=null&&gx!==undefined){const l=document.createElement('div');l.className='guide';l.style.cssText+='left:'+gx*k+'px;top:0;width:1px;height:100%';u.appendChild(l)}
- if(gy!=null&&gy!==undefined){const l=document.createElement('div');l.className='guide';l.style.cssText+='top:'+gy*k+'px;left:0;height:1px;width:100%';u.appendChild(l)}
+const PAD=5; /* the selection box sits a few screen px outside the items so grips don't cover small text */
+function boxPx(gb,k){return [gb[0]*k-PAD,gb[1]*k-PAD,gb[2]*k+PAD,gb[3]*k+PAD]}
+function readout(u,b,txt){let r=u.querySelector('.rd');if(!txt){if(r)r.remove();return}
+ if(!r){r=document.createElement('div');r.className='rd';u.appendChild(r)}r.textContent=txt;r.style.left=(b[0]+b[2])/2+'px';r.style.top=b[3]+'px'}
+function paintSel(gb,gx,gy,noGrips,label){
+ const u=$('selui');u.innerHTML='';u.classList.remove('rz');const k=scale();
+ if(gb){const b=boxPx(gb,k),d=document.createElement('div');d.className='gb';d.style.left=b[0]+'px';d.style.top=b[1]+'px';
+  d.style.width=(b[2]-b[0])+'px';d.style.height=(b[3]-b[1])+'px';u.appendChild(d);
+  const small=(b[2]-b[0])<46,short=(b[3]-b[1])<46;
+  if(!noGrips)GRIPS.forEach(([p,fx,fy,c])=>{if((p==='n'||p==='s')&&small||(p==='e'||p==='w')&&short)return;const q=document.createElement('div');q.className='grip';
+   q.style.left=(b[0]+(b[2]-b[0])*fx)+'px';q.style.top=(b[1]+(b[3]-b[1])*fy)+'px';q.style.cursor=c;
+   q.onpointerdown=e=>startResize(e,p);u.appendChild(q)});
+  readout(u,b,label)}
+ if(gx!=null){const l=document.createElement('div');l.className='guide';l.style.cssText+='left:'+gx*k+'px;top:0;width:1px;height:100%';u.appendChild(l)}
+ if(gy!=null){const l=document.createElement('div');l.className='guide';l.style.cssText+='top:'+gy*k+'px;left:0;height:1px;width:100%';u.appendChild(l)}
 }
 function drawSelUI(){paintSel(unionBox(selItems()))}
 function snapMove(gb,dx,dy,others,W,H,thr){
@@ -2084,29 +2372,33 @@ function startDrag(e,it,d){
   if(!ev.altKey){s=snapMove(gb,dx,dy,others,W,H,8/k);dx=s.dx;dy=s.dy}
   dx=Math.round(dx);dy=Math.round(dy);
   st0.forEach(([i,x,y],j)=>{i.x=x+dx;i.y=y+dy;if(ch[j]){ch[j].style.left=l0[j]+dx*k+'px';ch[j].style.top=t0[j]+dy*k+'px'}});
-  paintSel([gb[0]+dx,gb[1]+dy,gb[2]+dx,gb[3]+dy],s.gx,s.gy,true);syncFields()};
+  const lab=its.length===1?'X '+its[0].x+'  ·  Y '+its[0].y:'X '+Math.round(gb[0]+dx)+'  ·  Y '+Math.round(gb[1]+dy);
+  paintSel([gb[0]+dx,gb[1]+dy,gb[2]+dx,gb[3]+dy],s.gx,s.gy,true,lab);syncFields()};
  d.onpointerup=()=>{d.onpointermove=null;d.onpointerup=null;dragging=false;
   if(moved)changed();else{if(wasMany)setSel([it.id]);drawSelUI()}};
 }
 let rzT=0;
 function startResize(e,pos){
  e.preventDefault();e.stopPropagation();const its=selItems(),gb=unionBox(its);if(!its.length||!gb)return;
- dragging=true;const k=scale(),r=$('pv').getBoundingClientRect();
+ dragging=true;const k=scale(),px0=e.clientX,py0=e.clientY,u=$('selui');u.classList.add('rz');
  const L=pos.includes('w'),R=pos.includes('e'),T=pos.includes('n'),B=pos.includes('s'),corner=(L||R)&&(T||B);
  const ax=L?gb[2]:gb[0],ay=T?gb[3]:gb[1],w0=Math.max(1,gb[2]-gb[0]),h0=Math.max(1,gb[3]-gb[1]);
  const base=its.map(i=>({i,x:i.x,y:i.y,size:i.size,stroke:i.stroke,w:i.w,h:i.h}));
  const mv=ev=>{
-  const mx=(ev.clientX-r.left)/k,my=(ev.clientY-r.top)/k;let sx=1,sy=1,tf;
+  /* measured from where the grip was grabbed, so the outside-the-box grip position causes no jump */
+  const mx=(R?gb[2]:gb[0])+(ev.clientX-px0)/k,my=(B?gb[3]:gb[1])+(ev.clientY-py0)/k;let sx=1,sy=1,tf;
   if(L||R)sx=Math.max(.05,(R?mx-gb[0]:gb[2]-mx)/w0);
   if(T||B)sy=Math.max(.05,(B?my-gb[1]:gb[3]-my)/h0);
   if(corner){if(!ev.shiftKey){const s=Math.abs(sx-1)>=Math.abs(sy-1)?sx:sy;sx=sy=s}tf=Math.sqrt(sx*sy)}else tf=(L||R)?sx:sy;
   base.forEach(b=>{const i=b.i;i.x=Math.round(ax+(b.x-ax)*sx);i.y=Math.round(ay+(b.y-ay)*sy);
    if(kindOf(i)==='photo'){i.w=Math.max(8,Math.round(b.w*sx));i.h=Math.max(8,Math.round(b.h*sy))}
    else{i.size=Math.max(4,Math.round(b.size*tf));if(b.stroke)i.stroke=Math.round(b.stroke*tf)}});
-  const nb=[ax+(gb[0]-ax)*sx,ay+(gb[1]-ay)*sy,ax+(gb[2]-ax)*sx,ay+(gb[3]-ay)*sy];
-  const q=$('selui').querySelector('.gb');if(q){q.style.left=nb[0]*k+'px';q.style.top=nb[1]*k+'px';q.style.width=(nb[2]-nb[0])*k+'px';q.style.height=(nb[3]-nb[1])*k+'px'}
+  const nb=[ax+(gb[0]-ax)*sx,ay+(gb[1]-ay)*sy,ax+(gb[2]-ax)*sx,ay+(gb[3]-ay)*sy],bp=boxPx(nb,k);
+  const q=u.querySelector('.gb');if(q){q.style.left=bp[0]+'px';q.style.top=bp[1]+'px';q.style.width=(bp[2]-bp[0])+'px';q.style.height=(bp[3]-bp[1])+'px'}
+  const one=its.length===1?its[0]:null;
+  readout(u,bp,one?(kindOf(one)==='photo'?'W '+one.w+'  ×  H '+one.h:'Size '+one.size):'W '+Math.round(nb[2]-nb[0])+'  ×  H '+Math.round(nb[3]-nb[1]));
   syncFields();if(!rzT)rzT=setTimeout(()=>{rzT=0;doPreview()},130)};
- const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);dragging=false;changed()};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);dragging=false;u.classList.remove('rz');changed()};
  addEventListener('pointermove',mv);addEventListener('pointerup',up);
 }
 $('handles').addEventListener('pointerdown',e=>{
@@ -2119,12 +2411,13 @@ $('handles').addEventListener('pointerdown',e=>{
   const hit=cur().items.filter((it,n)=>{const b=boxes[n];return b&&b[0]*k<Rx&&b[2]*k>Lx&&b[1]*k<By&&b[3]*k>Ty}).map(i=>i.id);
   ms=base.concat(hit.filter(i=>!base.includes(i)));sel=ms.length?ms[ms.length-1]:null;markSel()};
  const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);m.style.display='none';dragging=false;
-  if(!moved&&!add)setSel([]);else fillInsp()};
+  if(!moved&&!add)setSel([]);else{if(ms.length)closeSettings();fillInsp()}};
  addEventListener('pointermove',mv);addEventListener('pointerup',up);
 });
 function markSel(){const g=cur(),on=ids();[...$('handles').children].forEach((d,n)=>d.classList.toggle('sel',!!g.items[n]&&on.includes(g.items[n].id)));drawSelUI()}
 function selectItem(id){setSel([id])}
-function showNote(){const it=item();const n=it?notes[cur().items.indexOf(it)]:'';$('note').textContent=n||''}
+function showNote(){const it=item();const n=(it?notes[cur().items.indexOf(it)]:'')||'',e=$('note');e.textContent=n;
+ e.className='note'+(!n?'':/^(Result right now|Photo:|Logo:|Logo \(auto\):)/.test(n)?' ok':/^Type a formula/.test(n)?'':' warn')}
 function alignSel(mode){const g=cur(),its=selItems(),u=unionBox(its);if(!u)return;
  its.forEach(i=>{const b=boxes[g.items.indexOf(i)];if(!b)return;let dx=0,dy=0;
   if(mode==='l')dx=u[0]-b[0];else if(mode==='r')dx=u[2]-b[2];else if(mode==='c')dx=(u[0]+u[2])/2-(b[0]+b[2])/2;
@@ -2158,28 +2451,36 @@ function fillStat(it,src){
 }
 function fillCalcStat(){const src=$('c_src').value,el=$('c_stat'),c=cat(),was=el.value;el.innerHTML='';
  (src==='G'?c.game:src==='PL'?c.player:src==='PS'?seasonCols():c.team).forEach(([k,l])=>opt(el,k,l));if(was&&[...el.options].some(o=>o.value===was))el.value=was}
+const show=(id,on)=>{$(id).style.display=on?'':'none'};
 function fillInsp(){
- const many=ids().length>1;$('multi').style.display=many?'block':'none';
- if(many){$('insp').style.display='none';$('inspEmpty').style.display='none';$('multiN').textContent=ids().length+' items selected';return}
- const it=item();$('insp').style.display=it?'block':'none';$('inspEmpty').style.display=it?'none':'block';if(!it)return;
+ const n=ids().length,many=n>1;show('multi',many);
+ if(many){show('insp',false);show('inspEmpty',false);$('multiN').textContent=n+' items selected';return}
+ const it=item();show('insp',!!it);show('inspEmpty',!it);if(!it)return;
  ensure(it);const photo=kindOf(it)==='photo';
  const src=photo?'':(it.stat==='CUSTOM'||it.stat==='CALC'?it.stat:(it.stat||'U:SCORE').split(':')[0]);
  if(!photo){$('i_src').value=src;fillStat(it,src)}
  for(const [id,k] of FIELDS){const el=$(id);if(el.type==='checkbox')el.checked=!!it[k];else el.value=it[k]!==undefined?it[k]:''}
  buildPlayerSel($('i_pl'),'(same as this graphic)',it.player||'');
- $('srcBox').style.display=photo?'none':'block';$('fontBox').style.display=photo?'none':'block';$('phBox').style.display=photo?'block':'none';
- $('plBox').style.display=((photo&&(it.photo_src||'player')==='player')||src==='PL'||src==='PS'||src==='CALC')?'block':'none';
- $('i_stat').style.display=(src==='CUSTOM'||src==='CALC')?'none':'block';$('i_text_wrap').style.display=src==='CUSTOM'?'block':'none';
- $('calcBox').style.display=src==='CALC'?'block':'none';if(src==='CALC')fillCalcStat();
- $('shBox').style.display=it.shadow?'block':'none';liveVal();showNote();
+ const ps=it.photo_src||'player';
+ $('iKind').textContent=photo?(ps==='player'?'Headshot':ps==='opp_logo'?'Opponent logo':'Our team logo'):src==='CALC'?'Math (formula)':src==='CUSTOM'?'Custom text':'Text';
+ show('secContent',!photo);show('secStyle',!photo);show('secPic',photo);show('whBox',photo);
+ $('xyHint').textContent=photo?'X/Y is the center of the picture.':'X is the left, center or right edge of the text (see Align); Y is its vertical middle.';
+ show('plBox',(photo&&ps==='player')||src==='PL'||src==='PS'||src==='CALC');
+ $(photo?'plSlotPh':'plSlotText').appendChild($('plBox'));
+ $(photo?'noteSlotPh':src==='CALC'?'noteSlotCalc':'noteSlotText').appendChild($('note'));
+ show('statWrap',src!=='CUSTOM'&&src!=='CALC');show('i_text_wrap',src==='CUSTOM');
+ show('calcBox',src==='CALC');if(src==='CALC')fillCalcStat();
+ shadowUI(it);liveVal();showNote();
 }
+function shadowUI(it){show('shBox',!!it.shadow);$('shTag').textContent=it.shadow?'On':'Off'}
 function liveVal(){
  const it=item();if(!it||kindOf(it)==='photo')return;const v=(S.status.values||{})[it.stat];
- $('live').textContent=it.stat==='CUSTOM'||it.stat==='CALC'||(it.stat||'').startsWith('PL:')?'':(it.stat||'').startsWith('PS:')?(seasonCols().length?'':'Upload a season stats PDF in the left panel first.'):(v!==undefined?'Live value right now: '+v:'No live value yet (showing a placeholder)');
+ $('live').textContent=it.stat==='CUSTOM'||it.stat==='CALC'||(it.stat||'').startsWith('PL:')?'':(it.stat||'').startsWith('PS:')?(seasonCols().length?'':'Upload a season stats PDF in Settings first.'):(v!==undefined?'Live value right now: '+v:'No live value yet (showing a placeholder)');
 }
 for(const [id,k] of FIELDS)$(id).addEventListener('input',()=>{
  const it=item();if(!it)return;const el=$(id);it[k]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;
- if(k==='shadow')$('shBox').style.display=it.shadow?'block':'none';changed()});
+ if(k==='shadow')shadowUI(it);changed()});
+$('i_formula').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
 $('i_pl').onchange=e=>{const it=item();if(!it)return;it.player=e.target.value;changed()};
 $('i_src').onchange=e=>{const it=item();if(!it)return;const v=e.target.value;
  it.stat=(v==='CUSTOM'||v==='CALC')?v:v+':'+(fillStat({stat:v+':'},v),$('i_stat').value);fillInsp();changed()};
@@ -2188,6 +2489,8 @@ $('c_ins').onclick=()=>{const it=item();if(!it)return;const f=$('i_formula'),ref
  const a=f.selectionStart==null?f.value.length:f.selectionStart,b=f.selectionEnd==null?a:f.selectionEnd;
  f.value=f.value.slice(0,a)+ref+f.value.slice(b);it.formula=f.value;f.focus();f.selectionStart=f.selectionEnd=a+ref.length;changed()};
 $('i_stat').onchange=e=>{const it=item();if(!it)return;it.stat=$('i_src').value+':'+e.target.value;liveVal();changed()};
+['secContent','secPic','secStyle','secShadow','secPos'].forEach(id=>{const d=$(id),o=store.get('sec',{});if(o[id]!==undefined)d.open=o[id];
+ d.addEventListener('toggle',()=>{const s=store.get('sec',{});s[id]=d.open;store.set('sec',s)})});
 
 function buildFonts(){const el=$('i_font');el.innerHTML='';opt(el,'','Default');S.fonts.forEach(f=>opt(el,f.path,f.name))}
 
@@ -2196,19 +2499,29 @@ function uniq(base,skip,folder){let n=base,i=2;const taken=()=>S.project.graphic
  while(taken().includes(slug(n).toLowerCase()))n=base+' '+i++;return n}
 function addGraphic(g){S.project.graphics.push(g);gi=S.project.graphics.length-1}
 function moveGraphic(n,folder){n=parseInt(n);const g=S.project.graphics[n];if(isNaN(n)||!g)return;g.folder=folder;g.name=uniq(g.name,n,folder);gi=n;save();buildAll()}
+const ndiErr=()=>((S.status&&S.status.ndi)||{}).error||'';
 function renderList(){
- const l=$('glist');l.innerHTML='';const P=S.project;P.folders=P.folders||[];P.collapsed=P.collapsed||[];
- const row=(g,n,kid)=>{const d=document.createElement('div');d.className='g'+(n===gi?' act':'')+(kid?' kid':'');const nm=document.createElement('span');nm.className='nm';nm.textContent=g.name;d.appendChild(nm);
-  const nb=document.createElement('span');nb.className='ndi'+(g.ndi?' on':'');nb.textContent='NDI';nb.title=g.ndi?'Sending over NDI - click to stop':'Click to send over NDI';
+ const l=$('glist'),foc=document.activeElement&&l.contains(document.activeElement)?document.activeElement.dataset.k:null;
+ l.innerHTML='';const P=S.project;P.folders=P.folders||[];P.collapsed=P.collapsed||[];
+ const row=(g,n,kid)=>{const d=document.createElement('div');d.className='g'+(n===gi?' act':'')+(kid?' kid':'');d.tabIndex=0;d.setAttribute('role','button');d.dataset.k='g'+n;
+  if(n===gi)d.setAttribute('aria-current','true');
+  const nm=document.createElement('span');nm.className='nm';nm.textContent=g.name;nm.title=g.name;d.appendChild(nm);
+  const er=g.ndi&&ndiErr(),nb=document.createElement('button');nb.className='ndi'+(g.ndi?(er?' err':' on'):'');nb.textContent=er?'NDI !':'NDI';nb.dataset.k='n'+n;
+  nb.setAttribute('aria-pressed',g.ndi?'true':'false');nb.setAttribute('aria-label','Send '+g.name+' over NDI');
+  nb.title=g.ndi?(er?'NDI is on but not working: '+er:'Sending over NDI - click to stop'):'Click to send over NDI';
   nb.onclick=e=>{e.stopPropagation();g.ndi=!g.ndi;save();renderList();renderGraphic()};d.appendChild(nb);d.draggable=true;
-  d.onclick=()=>{gi=n;sel=null;buildAll()};d.ondragstart=e=>e.dataTransfer.setData('text/gfx',String(n));l.appendChild(d)};
+  const pick=()=>{gi=n;sel=null;buildAll()};d.onclick=pick;d.onkeydown=e=>{if(e.target===d&&(e.key==='Enter'||e.key===' ')){e.preventDefault();pick();const q=$('glist').querySelector('[data-k="g'+n+'"]');if(q)q.focus()}};
+  d.ondragstart=e=>e.dataTransfer.setData('text/gfx',String(n));l.appendChild(d)};
  P.folders.forEach(f=>{
   const open=!P.collapsed.includes(f),h=document.createElement('div');h.className='fh';
   const cnt=P.graphics.filter(g=>folderOf(g)===f).length;
-  h.innerHTML='<span>'+(open?'\u25be':'\u25b8')+'</span><span class="fn"></span><span class="mut" style="margin:0">'+cnt+'</span><span class="x" title="Rename">\u270e</span><span class="x" title="Delete folder">\u2715</span>';
-  h.querySelector('.fn').textContent=f;const ren=h.children[3],del=h.children[4];
-  h.onclick=e=>{if(e.target===ren||e.target===del)return;P.collapsed=open?P.collapsed.concat([f]):P.collapsed.filter(x=>x!==f);save();renderList()};
-  ren.onclick=()=>renameFolder(f);del.onclick=()=>deleteFolder(f);
+  const t=document.createElement('button');t.className='ftog';t.setAttribute('aria-expanded',open?'true':'false');t.dataset.k='f'+f;
+  t.innerHTML='<span class="car" aria-hidden="true">'+(open?'▾':'▸')+'</span><span class="fn"></span><span class="cnt"></span>';
+  t.querySelector('.fn').textContent=f;t.querySelector('.cnt').textContent=cnt;
+  const ren=document.createElement('button'),del=document.createElement('button');ren.className='x';del.className='x del';ren.textContent='✎';del.textContent='✕';
+  ren.title='Rename folder';del.title='Delete folder';ren.setAttribute('aria-label','Rename folder '+f);del.setAttribute('aria-label','Delete folder '+f);
+  t.onclick=()=>{P.collapsed=open?P.collapsed.concat([f]):P.collapsed.filter(x=>x!==f);save();renderList();const q=[...$('glist').querySelectorAll('.ftog')].find(b=>b.dataset.k==='f'+f);if(q)q.focus()};
+  ren.onclick=()=>renameFolder(f,ren);del.onclick=()=>deleteFolder(f,del);h.append(t,ren,del);
   h.ondragover=e=>{e.preventDefault();h.classList.add('over')};h.ondragleave=()=>h.classList.remove('over');
   h.ondrop=e=>{e.preventDefault();e.stopPropagation();h.classList.remove('over');moveGraphic(e.dataTransfer.getData('text/gfx'),f)};
   l.appendChild(h);
@@ -2216,20 +2529,21 @@ function renderList(){
  });
  P.graphics.forEach((g,n)=>{if(!folderOf(g))row(g,n,false)});
  l.ondragover=e=>e.preventDefault();l.ondrop=e=>{e.preventDefault();moveGraphic(e.dataTransfer.getData('text/gfx'),'')};
+ if(foc){const q=[...l.querySelectorAll('[data-k]')].find(x=>x.dataset.k===foc);if(q)q.focus()}
 }
-function addFolder(){const nm=(prompt('Folder name?')||'').trim();if(!nm)return;const P=S.project;P.folders=P.folders||[];
- if(P.folders.some(f=>slug(f).toLowerCase()===slug(nm).toLowerCase())){alert('A folder with that name already exists.');return}
- P.folders.push(nm);save();renderList();renderFolderSel()}
-function renameFolder(f){const nm=(prompt('Rename folder',f)||'').trim();if(!nm||nm===f)return;const P=S.project;
- if(P.folders.some(x=>x!==f&&slug(x).toLowerCase()===slug(nm).toLowerCase())){alert('A folder with that name already exists.');return}
+const dropToasts=tag=>document.querySelectorAll('.toast[data-tag="'+tag+'"]').forEach(t=>t.remove());
+const dupName=(nm,skip)=>(S.project.folders||[]).some(x=>x!==skip&&slug(x).toLowerCase()===slug(nm).toLowerCase())?'A folder with that name already exists.':'';
+async function addFolder(){const nm=await ask({anchor:$('gFolder'),title:'Folder name?',input:'',placeholder:'e.g. Lower thirds',ok:'Create folder',validate:v=>dupName(v)});
+ if(!nm)return;const P=S.project;P.folders=P.folders||[];P.folders.push(nm);save();renderList();renderFolderSel()}
+async function renameFolder(f,a){const nm=await ask({anchor:a,title:'Rename folder',input:f,ok:'Rename',validate:v=>dupName(v,f)});if(!nm||nm===f)return;const P=S.project;
  P.folders=P.folders.map(x=>x===f?nm:x);P.collapsed=(P.collapsed||[]).map(x=>x===f?nm:x);P.graphics.forEach(g=>{if(folderOf(g)===f)g.folder=nm});save();buildAll()}
-function deleteFolder(f){if(!confirm('Delete folder "'+f+'"? Its graphics move out of the folder; nothing else is deleted.'))return;const P=S.project;
+async function deleteFolder(f,a){if(!await ask({anchor:a,title:'Delete folder "'+f+'"?',msg:'Its graphics move out of the folder; nothing else is deleted.',ok:'Delete folder',danger:true}))return;const P=S.project;
  P.graphics.forEach((g,n)=>{if(folderOf(g)===f){g.folder='';g.name=uniq(g.name,n,'')}});
  P.folders=P.folders.filter(x=>x!==f);P.collapsed=(P.collapsed||[]).filter(x=>x!==f);save();buildAll()}
 function renderFolderSel(){const el=$('gfolder');el.innerHTML='';opt(el,'','(No folder)');(S.project.folders||[]).forEach(f=>opt(el,f,f));el.value=folderOf(cur())}
 const fileLabel=()=>{$('gfile').textContent='Saves as '+(cur().folder?slug(cur().folder)+'/':'')+slug(cur().name)+'.png'};
-function ndiInfo(){const n=(S.status&&S.status.ndi)||{},c=cur();const e=$('gndiinfo');if(!c||!c.ndi){e.textContent='Off. When on, it appears as an NDI source on this computer.';e.className='mut';return}
- e.className='mut'+(n.error?' err':'');e.textContent=n.error||('Source name: "'+((S.project.ndi_prefix||'Stat Graphics')+' - '+(c.folder?c.folder+' / ':'')+c.name)+'"')}
+function ndiInfo(){const n=(S.status&&S.status.ndi)||{},c=cur();const e=$('gndiinfo');if(!c||!c.ndi){e.textContent='Off. When on, it appears as an NDI source on this computer.';e.className='hint';return}
+ e.className='hint'+(n.error?' err':'');e.textContent=n.error||('Source name: "'+((S.project.ndi_prefix||'Stat Graphics')+' - '+(c.folder?c.folder+' / ':'')+c.name)+'"')}
 function renderGraphic(){$('gndi').checked=!!cur().ndi;ndiInfo();$('gname').value=cur().name;renderFolderSel();fileLabel();buildPlayerSel($('gplayer'),'(none)',cur().player||'')}
 function buildLogoSels(){
  const L=(S.status&&S.status.logos)||{files:[],auto_opp:'',auto_our:''},P=S.project;
@@ -2237,25 +2551,28 @@ function buildLogoSels(){
   opt(el,'auto','Auto'+(auto?' - '+auto:' (no '+who+' match)'));opt(el,'none','(No logo)');L.files.forEach(f=>opt(el,f,f));
   if(val&&val!=='auto'&&val!=='none'&&![...el.options].some(o=>o.value===val))opt(el,val,val+' (file missing)');el.value=val||'auto'};
  fill($('h_opp'),P.opp_logo,L.auto_opp,'opponent');fill($('s_ourlogo'),P.our_logo,L.auto_our,'our team');
+ $('h_opp').title=$('h_opp').selectedOptions[0]?$('h_opp').selectedOptions[0].textContent:'';
 }
 async function logoChanged(){save();await flush();preview()}
-$('h_opp').onchange=e=>{S.project.opp_logo=e.target.value;logoChanged()};
+$('h_opp').onchange=e=>{S.project.opp_logo=e.target.value;$('h_opp').title=e.target.selectedOptions[0].textContent;logoChanged()};
 $('s_ourlogo').onchange=e=>{S.project.our_logo=e.target.value;logoChanged()};
 $('i_psrc').addEventListener('change',()=>fillInsp());
 $('tAddLogo').onclick=()=>{const it=Object.assign({id:rid(),kind:'photo',x:cx(),y:cy()},D_PH,SH,{photo_src:'opp_logo',w:400,h:400,fit:'contain',shape:'rect',radius:0,border:0,opacity:100});addItem(it)};
 $('btnLogo').onclick=()=>$('fileLogo').click();
-$('fileLogo').onchange=async e=>{let n=0;for(const f of e.target.files){if(await upload('logo',f))n++}e.target.value='';await poll();preview();alert(n+' logo file(s) added.')};
+$('fileLogo').onchange=async e=>{let n=0;for(const f of e.target.files){if(await upload('logo',f))n++}e.target.value='';await poll();preview();if(n)toast(n+' logo file(s) added.')};
 $('btnLogoOpen').onclick=()=>fetch('/api/open?what=logos',{method:'POST'});
 const seasonCols=()=>((S.status&&S.status.season)||{columns:[]}).columns;
 function renderSeason(){const I=((S.status&&S.status.season)||{info:{}}).info,e=$('ssInfo');e.innerHTML='';
- [['U','Our team'],['O','Opponent']].forEach(([k,lab])=>{const v=I[k];const d=document.createElement('div');
-  if(v){d.textContent=lab+': '+(v.title||v.file)+(v.asof?' (as of '+v.asof+')':'')+' - '+v.players+' players ';const a=document.createElement('a');a.href='#';a.textContent='Remove';a.style.color='var(--acc)';
-   a.onclick=async ev=>{ev.preventDefault();await fetch('/api/season_clear?side='+k,{method:'POST'});await poll();fillInsp();preview()};d.appendChild(a)}
-  else d.textContent=lab+': none loaded';e.appendChild(d)})}
+ [['U','Our team'],['O','Opponent']].forEach(([k,lab])=>{const v=I[k];const d=document.createElement('div');const t=document.createElement('span');t.style.flex='1';d.appendChild(t);
+  if(v){t.textContent=lab+': '+(v.title||v.file)+(v.asof?' (as of '+v.asof+')':'')+' - '+v.players+' players';const a=document.createElement('button');a.className='sm danger';a.textContent='Remove';
+   a.setAttribute('aria-label','Remove '+lab+' season stats');
+   a.onclick=async()=>{await fetch('/api/season_clear?side='+k,{method:'POST'});await poll();fillInsp();preview();toast(lab+' season stats removed.','info')};d.appendChild(a)}
+  else t.textContent=lab+': none loaded';e.appendChild(d)})}
 $('btnSeason').onclick=()=>$('fileSeason').click();
 $('fileSeason').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
- const r=await fetch('/api/upload?kind=season&side='+$('ss_side').value+'&name='+encodeURIComponent(f.name),{method:'POST',body:f});const j=await r.json();
- if(!j.ok){alert(j.error||'Upload failed');return}await poll();fillInsp();preview();alert('Loaded '+j.players+' players and '+j.columns+' stat columns.')};
+ try{const r=await fetch('/api/upload?kind=season&side='+$('ss_side').value+'&name='+encodeURIComponent(f.name),{method:'POST',body:f});const j=await r.json();
+  if(!j.ok){toast(j.error||'Upload failed','err');return}await poll();fillInsp();preview();toast('Loaded '+j.players+' players and '+j.columns+' stat columns.')}
+ catch(err){toast('Upload failed - is the app still running?','err')}};
 function renderSettings(){const p=S.project;renderSeason();$('s_logo').value=p.logo_dir||'';buildLogoSels();$('s_feed').value=p.feed_url;$('s_int').value=p.interval;$('s_out').value=p.output_dir;$('s_our').value=p.our_team;$('s_hs').value=p.headshot_dir||''}
 function buildAll(){renderList();renderGraphic();renderSettings();buildFonts();sel=null;fillInsp();preview()}
 
@@ -2267,18 +2584,27 @@ $('gndi').onchange=e=>{cur().ndi=e.target.checked;save();renderList();ndiInfo()}
 $('gFolder').onclick=addFolder;
 $('gNew').onclick=()=>{const f=folderOf(cur());addGraphic({name:uniq('Graphic',-1,f),background:'',folder:f,player:'',items:[]});save();buildAll()};
 $('gDup').onclick=()=>{const c=JSON.parse(JSON.stringify(cur()));c.name=uniq(c.name+' copy',-1,folderOf(c));c.items.forEach(i=>i.id=rid());addGraphic(c);save();buildAll()};
-$('gDel').onclick=()=>{if(!confirm('Delete graphic "'+cur().name+'"?'))return;S.project.graphics.splice(gi,1);
+$('gDel').onclick=async()=>{if(!await ask({anchor:$('gDel'),title:'Delete graphic "'+cur().name+'"?',msg:'This removes it from the editor. There is no undo.',ok:'Delete graphic',danger:true}))return;S.project.graphics.splice(gi,1);
  if(!S.project.graphics.length)S.project.graphics.push({name:'Graphic 1',background:'',folder:'',player:'',items:[]});gi=Math.max(0,gi-1);save();buildAll()};
-$('gAll').onclick=()=>{
- const tm=(prompt('Make a copy of this graphic for every player on which team?\nType U for your team or O for the opponent.','U')||'').trim().toUpperCase();
- if(!['U','O'].includes(tm))return;const ro=(S.status.roster||{})[tm]||[];
- if(!ro.length){alert('No roster yet - wait for the feed to load, then try again.');return}
- const P=S.project,fol=((S.status.names||{})[tm]||'Team')+' players';P.folders=P.folders||[];if(!P.folders.includes(fol))P.folders.push(fol);
- if(!confirm('Create '+ro.length+' graphics in the folder "'+fol+'"?'))return;
+$('gAll').onclick=async()=>{
+ const body=document.createElement('div'),sl=document.createElement('select'),info=document.createElement('div');sl.setAttribute('aria-label','Team');info.className='hint';
+ opt(sl,'U','Your team'+((S.status.names||{}).U?' - '+S.status.names.U:''));opt(sl,'O','Opponent'+((S.status.names||{}).O?' - '+S.status.names.O:''));
+ const plan=()=>{const tm=sl.value,ro=(S.status.roster||{})[tm]||[],fol=((S.status.names||{})[tm]||'Team')+' players';
+  info.textContent=ro.length?'Creates '+ro.length+' graphics in the folder "'+fol+'".':'No roster yet - wait for the feed to load, then try again.';return {tm,ro,fol}};
+ sl.onchange=plan;plan();body.append(sl,info);
+ if(!await ask({anchor:$('gAll'),title:'Make a card for every player',msg:'Make a copy of this graphic for every player on which team?',body,ok:'Create cards',validate:()=>plan().ro.length?'':'No roster yet - wait for the feed to load, then try again.'}))return;
+ const {tm,ro,fol}=plan(),P=S.project;P.folders=P.folders||[];if(!P.folders.includes(fol))P.folders.push(fol);
  ro.forEach(p=>{const c=JSON.parse(JSON.stringify(cur()));c.items.forEach(i=>i.id=rid());c.folder=fol;c.player=tm+':'+p.num;c.name=uniq('#'+p.num+' '+p.name,-1,fol);P.graphics.push(c)});
- save();buildAll()};
+ save();buildAll();toast('Created '+ro.length+' graphics in "'+fol+'".')};
 for(const [id,k] of [['s_feed','feed_url'],['s_int','interval'],['s_out','output_dir'],['s_our','our_team'],['s_hs','headshot_dir'],['s_logo','logo_dir']])
  $(id).oninput=e=>{S.project[k]=k==='interval'?Number(e.target.value):e.target.value;save()};
+
+/* ---------- settings drawer ---------- */
+const setOpen=()=>document.body.classList.contains('set-open');
+function openSettings(){document.body.classList.add('set-open');$('btnSettings').setAttribute('aria-expanded','true');$('btnSetClose').focus()}
+function closeSettings(focus){if(!setOpen())return;document.body.classList.remove('set-open');$('btnSettings').setAttribute('aria-expanded','false');if(focus)$('btnSettings').focus()}
+$('btnSettings').onclick=()=>setOpen()?closeSettings(true):openSettings();
+$('btnSetClose').onclick=()=>closeSettings(true);
 
 /* ---------- adding / removing items ---------- */
 const cx=()=>Math.round(($('pv').naturalWidth||1920)/2),cy=()=>Math.round(($('pv').naturalHeight||1080)/2);
@@ -2297,7 +2623,7 @@ $('tDup').onclick=dupSel;$('tDel').onclick=delSel;$('mDup').onclick=dupSel;$('mD
 document.addEventListener('keydown',e=>{
  if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))return;
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();setSel(cur().items.map(i=>i.id));return}
- if(e.key==='Escape'){setSel([]);return}
+ if(e.key==='Escape'){if(setOpen()){closeSettings(true);return}setSel([]);return}
  const its=selItems();if(!its.length)return;
  const s=e.shiftKey?10:1,m={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:[0,-s],ArrowDown:[0,s]}[e.key];
  if(m){e.preventDefault();its.forEach(i=>{i.x+=m[0];i.y+=m[1]});syncFields();changed()}
@@ -2306,15 +2632,16 @@ document.addEventListener('keydown',e=>{
 
 /* ---------- uploads ---------- */
 async function upload(kind,f){
- const r=await fetch('/api/upload?kind='+kind+'&name='+encodeURIComponent(f.name),{method:'POST',body:f});const j=await r.json();
- if(!j.ok){alert(j.error||'Upload failed');return null}return j;
+ try{const r=await fetch('/api/upload?kind='+kind+'&name='+encodeURIComponent(f.name),{method:'POST',body:f});const j=await r.json();
+  if(!j.ok){toast((j.error||'Upload failed')+' ('+f.name+')','err');return null}return j}
+ catch(e){toast('Upload failed ('+f.name+') - is the app still running?','err');return null}
 }
 async function uploadBg(f){const j=await upload('bg',f);if(j){cur().background=j.file;changed()}}
-async function uploadFont(f){const j=await upload('font',f);if(j){S.fonts=j.fonts;buildFonts();fillInsp()}}
-$('btnBg').onclick=()=>$('fileBg').click();$('fileBg').onchange=e=>{if(e.target.files[0])uploadBg(e.target.files[0]);e.target.value=''};
+async function uploadFont(f){const j=await upload('font',f);if(j){S.fonts=j.fonts;buildFonts();fillInsp();toast('Font added: '+f.name)}}
+$('btnBg').onclick=()=>$('fileBg').click();$('hintBg').onclick=()=>$('fileBg').click();$('fileBg').onchange=e=>{if(e.target.files[0])uploadBg(e.target.files[0]);e.target.value=''};
 $('addFont').onclick=e=>{e.preventDefault();$('fileFont').click()};$('fileFont').onchange=e=>{if(e.target.files[0])uploadFont(e.target.files[0]);e.target.value=''};
 $('btnHs').onclick=()=>$('fileHs').click();
-$('fileHs').onchange=async e=>{let n=0;for(const f of e.target.files){if(await upload('headshot',f))n++}e.target.value='';alert(n+' headshot file(s) added.');S.status.last='';preview()};
+$('fileHs').onchange=async e=>{let n=0;for(const f of e.target.files){if(await upload('headshot',f))n++}e.target.value='';if(n)toast(n+' headshot file(s) added.');S.status.last='';preview()};
 $('btnHsOpen').onclick=()=>fetch('/api/open?what=headshots',{method:'POST'});
 const st=$('stage');
 ['dragenter','dragover'].forEach(n=>window.addEventListener(n,ev=>{ev.preventDefault();if(ev.dataTransfer&&[...ev.dataTransfer.types].includes('Files'))st.classList.add('drop')}));
@@ -2325,23 +2652,43 @@ new ResizeObserver(()=>{if(!dragging)drawHandles()}).observe($('pv'));
 
 /* ---------- status ---------- */
 $('btnRun').onclick=()=>{S.project.running=!S.project.running;save();renderStatus()};
-$('btnNow').onclick=()=>fetch('/api/refresh',{method:'POST'});
+$('btnNow').onclick=()=>{fetch('/api/refresh',{method:'POST'}).then(()=>toast('Updating now…','info',1800)).catch(()=>toast('Cannot reach the app - is it still running?','err'))};
 $('btnOpen').onclick=()=>fetch('/api/open?what=output',{method:'POST'});
+function ageOf(t){const m=/^(\d+):(\d+):(\d+)$/.exec(t||'');if(!m)return null;const d=new Date();d.setHours(+m[1],+m[2],+m[3],0);let a=(Date.now()-d)/1000;if(a<-60)a+=86400;return Math.max(0,a)}
+const fmtAge=a=>a<60?Math.round(a)+' s ago':a<3600?Math.round(a/60)+' min ago':Math.floor(a/3600)+' h ago';
+/* plain-language version of the engine's feed error (the raw text stays in the tooltip) */
+function plainErr(e){const m=e.replace(/^Feed error:\s*/,'');
+ if(/No such file|Errno 2/.test(m))return 'Feed file not found: '+((/'([^']+)'/.exec(m)||[])[1]||m);
+ if(/timed out|timeout/i.test(m))return 'The feed did not answer in time - check the internet connection.';
+ if(/Name or service not known|nodename nor servname|getaddrinfo|Temporary failure in name resolution|Network is unreachable/i.test(m))return 'Cannot reach the feed server - check the internet connection and the feed URL.';
+ if(/Connection refused|Connection reset/i.test(m))return 'The feed server refused the connection.';
+ const h=/HTTP Error (\d+)/.exec(m);if(h)return 'The feed server answered with error '+h[1]+' - check the feed URL.';
+ if(/not well-formed|syntax error|ParseError|no element found/i.test(m))return 'The feed sent something that is not stats XML - check the feed URL.';
+ return m}
 function renderStatus(){
- const s=S.status||{},run=S.project.running,n=Object.keys(s.written||{}).length;
- $('btnRun').textContent=run?'Pause':'Resume';
- $('status').innerHTML='<span class="dot '+(s.error?'bad':run?'ok':'')+'"></span>'+(run?'Running':'Paused')+' &middot; every '+S.project.interval+'s &middot; '
-  +(s.summary||'waiting for feed')+(s.lastscore?' &middot; '+s.lastscore.replace(/</g,'&lt;'):'')+(s.stale?' (saved data)':'')+(s.last?' &middot; fetched '+s.last:'')+(n?' &middot; '+n+' file'+(n>1?'s':'')+' written':'')
-  +(s.error?' &middot; <span class="err">'+s.error.replace(/</g,'&lt;')+'</span>':'');
+ const s=S.status||{},run=S.project.running,n=Object.keys(s.written||{}).length,iv=Math.max(5,Number(S.project.interval)||60),a=ageOf(s.last);
+ const ago=s.last?(a==null?s.last:fmtAge(a)):'';let st,cls,l1,l2;
+ if(offline){st='App not responding';cls='bad';l1='';l2='Cannot reach the app - is it still running?'}
+ else if(s.error){st=/^Feed error/.test(s.error)?'Feed error':'Problem';cls='bad';l1=ago?'last good data '+ago:'no data yet';l2=/^Feed error/.test(s.error)?plainErr(s.error):s.error}
+ else if(!s.last){st=s.stale?'Using saved data':'Waiting for feed';cls='warn';l1=s.stale?'from the last time the app ran':''}
+ else if(!run){st='Paused';cls='warn';l1='updated '+ago}
+ else if(a!=null&&a>Math.max(30,iv*3)){st='Stale';cls='warn';l1='updated '+ago+' · every '+iv+' s'}
+ else{st='Live';cls='ok';l1='updated '+ago+' · every '+iv+' s'}
+ if(!l2)l2=[s.summary||'waiting for feed',s.lastscore||''].filter(Boolean).join('   ·   ');
+ $('hState').textContent=st;$('hAge').textContent=l1;$('status').textContent=l2;$('hDot').className='dot '+cls;$('health').className='health '+(cls==='ok'?'':cls);
+ $('health').title=[st+(l1?' - '+l1:''),(run?'Running':'Paused')+' · every '+iv+' s',s.summary,s.lastscore,s.stale?'(saved data)':'',s.last?'Fetched '+s.last:'',n?n+' file'+(n>1?'s':'')+' written':'',s.error].filter(Boolean).join('\n');
+ const b=$('btnRun');b.textContent=run?'Pause':'Resume';b.classList.toggle('warnb',!run);b.setAttribute('aria-pressed',run?'false':'true');
+ const ne=ndiErr(),nb=$('ndiBadge');nb.hidden=!ne;nb.textContent='NDI not working';nb.title=ne;
 }
 async function poll(){
- try{S.status=await (await fetch('/api/status')).json();
+ try{S.status=await (await fetch('/api/status')).json();offline=false;
   const sig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);
   if(sig!==lastSig){lastSig=sig;buildLogoSels();renderSeason();buildPlayerSel($('gplayer'),'(none)',cur().player||'');if(!dragging)fillInsp()}
   if(S.status.last!==lastFetch){lastFetch=S.status.last;if(!dragging)preview()}
-  liveVal();renderStatus();ndiInfo()}catch(e){$('status').textContent='Cannot reach the app - is it still running?'}
+  const ne=ndiErr();if(ne!==poll.ne){poll.ne=ne;renderList()}
+  liveVal();renderStatus();ndiInfo()}catch(e){offline=true;renderStatus()}
 }
-(async()=>{S=await (await fetch('/api/state')).json();lastSig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);lastFetch=S.status.last;buildAll();renderStatus();setInterval(poll,2000)})();
+(async()=>{S=await (await fetch('/api/state')).json();lastSig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);lastFetch=S.status.last;poll.ne=ndiErr();buildAll();renderStatus();setInterval(poll,2000)})();
 </script></body></html>
 """
 
