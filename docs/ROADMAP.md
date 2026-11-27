@@ -23,15 +23,15 @@ The user's last feature request (2026-11-14) was *"now add the ability to do sea
 See the checklist at the end of `TESTING.md` (NDI alpha, men's VB tracker live, logos, PDF on the Mac, soak test).
 
 ## 2. Ideas offered but NOT requested (don't build unless asked)
-1. Auto-hide when empty (text/box disappears when value blank/0 or no last scorer).
+1. ~~Auto-hide when empty~~ — done 2026-11-27 (`hide_when`, `hide_graphic`).
 2. Manual override for "last scorer" (operator picks the player when the feed lags or mis-credits).
 3. Remote control: simple HTTP endpoints / Stream Deck hotkeys to toggle a graphic's NDI/visibility and pick the opponent logo.
-4. Scoring pop-up: timed graphic ("+1 KILL #8 Manuel" for ~5 s).
+4. ~~Scoring pop-up~~ — done 2026-11-27 (`graphic.popup`). Possible follow-ups: fade in/out, a queue when points come faster than the pop-up time.
 5. Auto-fit text (shrink to fit a max width) and true text boxes with wrap.
 6. Box-score table graphic (all players).
 7. Streaks/milestones ("3 aces in a row", "10th kill of the match").
 8. Feed history log + replay mode to rehearse without a live game.
-9. Undo/redo in the editor; project export/import zip backup.
+9. ~~Undo/redo in the editor~~ — done 2026-11-27; still open: project export/import zip backup.
 10. Use `<breakdowns>` (kills/aces/blocks/errors per team) to classify every point incl. opponent errors; better tracker.
 11. UI for `ndi_prefix`, NDI fps, premultiplied-alpha toggle; run-at-login / packaged `.app`.
 
@@ -40,5 +40,5 @@ See the checklist at the end of `TESTING.md` (NDI alpha, men's VB tracker live, 
 - NDI untested against the real runtime; alpha is straight RGBA; frames re-sent at 5 fps.
 - Season PDF: text PDFs only; single table layout tested; duplicate jersey rows resolved by name else first.
 - Text items have no width/wrap; long values can run past the canvas.
-- Editor has no undo.
+- Undo history is per browser tab (lost on reload).
 - Only one feed URL at a time; `our_team` keywords are global.

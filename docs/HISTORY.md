@@ -18,6 +18,9 @@ Condensed timeline so a new session knows *why* things are the way they are.
 14. **Season stats PDF upload** — `PS:` source, `G:SEASON_*`, formulas support `PS:`.
 15. **"Season stats by player"** requested; clarifying question unanswered ("Turn this into a project") → this repo/handoff.
 
+16. **UI redesign** (2026-11-27) — audit (`UI-AUDIT.md`) → design system, health header, settings drawer, sectioned inspector, toasts/popovers, canvas fit + better selection; Playwright suite `tests/ui`. Mac launcher (`mac/`: install, Start, Update, Undo last update).
+17. **Undo/redo, auto-hide when empty, scoring pop-up** (2026-11-27) — see FEATURES.md.
+
 ## Errors worth remembering
 - Photoshop: `Can't get POSIX file`, `Error 8800`, `YOURNAME` path left in script, `:private:var:folders` temp path issue — all in `legacy/`, irrelevant now.
 - Corrupt-project recovery initially lost data (overwrote the bad file) → now quarantines and loads `.bak`.

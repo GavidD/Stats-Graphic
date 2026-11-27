@@ -135,5 +135,85 @@ class SeasonPDF(unittest.TestCase):
             sg.SEASON.update(old)
 
 
+class AutoHideAndPopups(unittest.TestCase):
+    """Auto-hide (item.hide_when / hide_graphic) and pop-up graphics (graphic.popup)."""
+    KILL = FEED_XML.replace('<attack k="2" e="0" ta="6" pct=".333"/>', '<attack k="3" e="0" ta="7" pct=".429"/>') \
+                   .replace('hpoints="15"', 'hpoints="16"')
+
+    def test_hide_rules(self):
+        f, g = feed(), {"player": ""}
+        h = lambda **it: sg.is_hidden(dict(it), g, f)
+        self.assertTrue(h(stat="PL:NAME", player="A:@last", hide_when="empty"))      # nobody has scored yet
+        self.assertFalse(h(stat="PL:NAME", player="U:8", hide_when="empty"))
+        self.assertTrue(h(stat="CALC", formula="U:attack.k / 0", hide_when="empty"))  # "-" counts as no value
+        self.assertFalse(h(stat="U:SCORE", hide_when="empty"))                       # 0 is a value...
+        self.assertTrue(h(stat="U:SCORE", hide_when="zero"))                         # ...unless asked
+        self.assertFalse(h(stat="U:attack.k", hide_when="zero"))                     # 7
+        self.assertFalse(h(stat="PL:NAME", player="A:@last"))                        # off by default
+        self.assertFalse(sg.is_hidden(dict(stat="PL:NAME", player="A:@last", hide_when="empty"), g, None))  # editor, no data
+
+    def test_hide_whole_graphic(self):
+        f = feed()
+        g = {"player": "", "items": [dict(stat="U:attack.k", x=200, y=200, size=80, color="#ffffff"),
+                                     dict(stat="PL:NAME", player="A:@last", hide_when="empty", hide_graphic=True, x=200, y=400, size=80)]}
+        img = sg.render(g, f, sg.HEADSHOTS)[0]
+        self.assertIsNone(img.getchannel("A").getbbox())                    # fully transparent on air
+        g["items"][1]["hide_graphic"] = False
+        img = sg.render(g, f, sg.HEADSHOTS)[0]
+        self.assertIsNotNone(img.getchannel("A").getbbox())                 # only that item hides
+        pv, _boxes, notes = sg.render(g, f, sg.HEADSHOTS, preview=True)
+        self.assertTrue(notes[1].startswith("Hidden on air"))
+
+    def _engine(self, graphics):
+        e = sg.Engine.__new__(sg.Engine)
+        e.lock, e.track, e.score_n, e.score_prev = sg.threading.RLock(), None, 0, None
+        e.pop_t, e.pop_force, e.pop_wake, e.pop_live = {}, {}, None, []
+        e.sigs, e.written, e.render_error = {}, {}, ""
+        out = tempfile.mkdtemp(prefix="statgfx-out-")
+        e.project = {"output_dir": out, "graphics": graphics}
+        e.ndi = type("N", (), {"sync": lambda *a: None, "set_frame": lambda *a: None})()
+        e.logo_cfg = lambda: {"dir": sg.LOGOS, "opp_logo": "auto", "our_logo": "auto"}
+        return e, out
+
+    def step(self, e, xml):
+        f = feed(xml)
+        e.track_scores(f)
+        e.note_score(f)
+        e.feed = f
+        return f
+
+    def test_popup_events(self):
+        e, out = self._engine([{"name": "Pop", "popup": True, "popup_on": "U", "popup_secs": 5,
+                                "items": [dict(stat="PL:NAME", player="U:@last", x=300, y=300, size=80)]}])
+        alpha = lambda: sg.Image.open(os.path.join(out, "Pop.png")).getchannel("A").getbbox()
+        self.step(e, FEED_XML)                                    # first look = baseline: no pop
+        e.render_all()
+        self.assertIsNone(alpha())
+        self.assertEqual(e.pop_live, [])
+        self.step(e, self.KILL)                                   # UBCO kill -> on air
+        e.render_all()
+        self.assertIsNotNone(alpha())
+        self.assertEqual(e.pop_live, [0])
+        self.assertIsNotNone(e.pop_wake)
+        e.pop_t = {k: v - 10 for k, v in e.pop_t.items()}        # 10 s later -> transparent again
+        e.render_all()
+        self.assertIsNone(alpha())
+        fix = self.KILL.replace('<attack k="3" e="0" ta="7" pct=".429"/>', '<attack k="2" e="0" ta="6" pct=".333"/>') \
+                       .replace('<attack k="2" e="1" ta="7" pct=".143"/>', '<attack k="3" e="1" ta="7" pct=".143"/>')
+        t = dict(e.pop_t)
+        self.step(e, fix)                                         # scorekeeper correction: no pop
+        self.assertEqual(e.pop_t, t)
+        e.popup_test(0)                                           # "Test now"
+        e.render_all()
+        self.assertIsNotNone(alpha())
+
+    def test_opponent_trigger_ignores_our_points(self):
+        e, out = self._engine([{"name": "Opp", "popup": True, "popup_on": "O", "items": [dict(stat="CUSTOM", text="X", x=100, y=100)]}])
+        self.step(e, FEED_XML)
+        self.step(e, self.KILL)                                   # our kill
+        e.render_all()
+        self.assertEqual(e.pop_live, [])
+
+
 if __name__ == "__main__":
     unittest.main()

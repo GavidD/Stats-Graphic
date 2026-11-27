@@ -32,11 +32,20 @@ Examples: `U:attack.k / U:attack.ta` · `(PL:attack.k - PL:attack.e) / PL:attack
 
 ## Items
 Common: `id, kind ("text"|"photo"), x, y`, shadow: `shadow, sh_color, sh_opacity, sh_x, sh_y, sh_blur, sh_spread`.
-- **Text**: `stat, text, prefix, suffix, case, player, font, size (default 300), color, align, stroke, stroke_color, formula, decimals, calc_fmt, lead0`.
+- **Text**: `stat, text, prefix, suffix, case, player, font, size (default 300), color, align, stroke, stroke_color, formula, decimals, calc_fmt, lead0`, auto-hide `hide_when` (`""` | `empty` | `zero`), `hide_graphic` (bool). Both absent unless the user sets them.
 - **Photo** (`kind:"photo"`): `photo_src` = `player` (headshot) | `opp_logo` | `our_logo`; `player, w, h, fit (cover|contain), focus (0–100 vertical), shape (rect|rounded|circle), radius, border, border_color, opacity`. "+ Logo" creates `opp_logo`, contain, rect.
 
 ## Graphics, folders, output
-`graphic = {name, background (file in assets/), folder, player, ndi, items[]}`. Folders are organizational **and** become output subfolders. Output file = `<output_dir>/<folder>/<slug(name)>.png` (duplicates get `_<index>`). Drag graphics onto folders; duplicate / delete / new.
+`graphic = {name, background (file in assets/), folder, player, ndi, items[]}` + optional pop-up fields `popup` (bool), `popup_on` (`U`|`O`|`A`), `popup_secs` (1–120, default 5). Folders are organizational **and** become output subfolders. Output file = `<output_dir>/<folder>/<slug(name)>.png` (duplicates get `_<index>`). Drag graphics onto folders; duplicate / delete / new.
+
+## Auto-hide (`hide_when`, text items)
+Inspector → Content → **Hide on air**: *Never* / *When it has no value* / *When it has no value or is 0*. "No value" = empty, or a dash (`-`, `–`, `—`, e.g. a formula dividing by zero); "0" = any number equal to 0 (`0`, `0.0`, `.000`, `0%`). The value is checked **without** prefix/suffix. Hidden items aren't drawn on air (PNG/NDI); in the editor they're drawn faded with a placeholder, outlined amber-dotted, with the note "Hidden on air right now (no value)". **Hide the whole graphic too** (`hide_graphic`) makes the whole output transparent while that item has no value (canvas bar says so). Never hides when there's no feed data at all. Pictures already draw nothing on air when the player/headshot/logo is missing.
+
+## Scoring pop-up (`graphic.popup`)
+"This graphic" → **Pop-up: only on air after a point**, *Show it when* our team / the opponent / either team scores, *Seconds on air*. On air (PNG + NDI) for N s after each **new credited point**, fully transparent otherwise. **Test now** (`POST /api/popup_test?i=<graphic index>`) puts it on air immediately. List rows show a `POP` tag (amber while on air); `status.popups` = indices on air now.
+- A point = the score event key going **up**: basketball = combined score at the last credited basket; women's VB = play number of the last credited kill/ace/block; men's VB = tracker's credited-point counter. So the first look after launch / a feed-URL change is only a baseline, scorekeeper corrections don't pop, opponent-error points (no scorer) don't pop, and a new set doesn't pop.
+- `Engine.note_score` stamps `pop_t["A"]` and `pop_t[side]`; `render_all` decides visibility per pop-up graphic (adds it to that graphic's change signature) and sets `pop_wake`, so the loop re-renders the moment a pop-up should end. Lag = your refresh interval (use 5 s).
+- Build the content with `Player → Last player to score` (`U:@last` etc.) and `Game → Last point: how` (`G:LAST_SCORE_TYPE`), e.g. "+1 KILL #8 MANUEL".
 
 ## Headshots
 `<headshots>/<TEAMID>/13.png` (any team); our own team also `<headshots>/13.png`; optional `default.png`. Number matching tolerates leading zeros. Missing photo → placeholder in the editor, nothing drawn on export.
@@ -55,7 +64,7 @@ Settings → "Season stats (PDF)": pick Our team/Opponent, upload a SIDEARM "Ove
 Per-graphic switch (`g.ndi`): **NDI pill** on each list row + checkbox in the left panel. Source name `"Stat Graphics - <folder / >name"` (`project.ndi_prefix` can override the prefix; no UI). Requires NDI Tools/Runtime on the machine; error text is shown in the panel.
 
 ## Editor
-Snap to canvas center/edges and other items (pink guides; Alt = off) · shift/ctrl/cmd-click and marquee multi-select · Ctrl/Cmd+A, Esc, arrows (Shift ×10), Delete · group resize grips · align (L/C/R/T/M/B) and center-on-graphic buttons · duplicate/delete · fonts (add .ttf/.otf) · drop background anywhere on the window.
+Snap to canvas center/edges and other items (pink guides; Alt = off) · shift/ctrl/cmd-click and marquee multi-select · Ctrl/Cmd+A, Esc, arrows (Shift ×10), Delete · group resize grips · align (L/C/R/T/M/B) and center-on-graphic buttons · duplicate/delete · fonts (add .ttf/.otf) · drop background anywhere on the window · **Undo / Redo** (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z, Ctrl+Y, buttons under the canvas): up to 100 steps of the whole project; one step per drag, nudge burst or typing pause (350 ms); undo jumps to the graphic that changed. Not undone: Pause/Resume, folder open/closed, uploads (files), season PDFs. Inside a text field the keys stay the field's own text undo. History lives in the browser tab only (gone on reload).
 
 ## Durability
 `save_project`: temp file → fsync (F_FULLFSYNC on macOS) → keep `.bak` → atomic replace. Load falls back to `.bak`; unreadable files are copied to `.corrupt-<ts>`. SIGTERM/SIGHUP/Ctrl-C save before exit; browser `pagehide` beacons unsaved edits. Last good feed is stored in `last_feed.json` so menus work right after restart.

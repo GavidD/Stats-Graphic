@@ -12,7 +12,7 @@ One file, `stat_graphics.py`. Sections (search for the banner comments):
 | RENDERING | fonts, `shadow_params`, `soft_shadow_layer`, `draw_text_item`, logos (`list_logos`, `auto_logo`, `resolve_logo`), `find_photo`, `build_tile`, `draw_photo_item`, `render`, `save_png` |
 | NDI OUTPUT | `_SendCreate`/`_VideoFrame` ctypes structs, `_ndi_candidates`, `NDIOut` |
 | PROJECT STORAGE | `LEGACY`, `migrate`, `load/save_project`, `save/load_snapshot` |
-| ENGINE | `Engine`: `fetch`, `track_scores`, `render_all`, `loop`, `set_project`, `set_season`, `status`, `logo_status`, `season_status`, `lastscore_text` |
+| ENGINE | `Engine`: `fetch`, `track_scores`, `note_score`, `popup_test`, `render_all`, `loop`, `set_project`, `set_season`, `status`, `logo_status`, `season_status`, `lastscore_text` |
 | WEB SERVER | `Handler` (GET `/`, `/api/state`, `/api/status`; POST project/preview/upload/refresh/open/season_clear) |
 | USER INTERFACE | `PAGE` (HTML + CSS + JS in one raw string) |
 | `main()` | creates dirs, starts server + engine thread, signal handlers (save on SIGTERM/SIGHUP), saves on exit |
@@ -20,17 +20,21 @@ One file, `stat_graphics.py`. Sections (search for the banner comments):
 ## Data flow
 ```
 feed_url ──fetch()──► build_feed() ──► feed dict ──► track_scores() (men's VB / no PBP)
+                                         │            note_score(): score_key went up → pop_t[A/side] = now
                                          │
                       add SEASON_* game keys if a season PDF is loaded
                                          ▼
  render_all(): for each graphic g:
      parts = [item_text(...) or resolved photo/logo path+mtime for each item]
-     sig = md5(g, parts, output_dir, headshot_dir)
-     unchanged → skip    changed → render() → save_png() (atomic)  → NDIOut.set_frame() if g.ndi
+     vis = pop-up on air? (g.popup: now < max(pop_t[side], pop_force[i]) + popup_secs; else True)
+     sig = md5(g, parts, output_dir, headshot_dir [, vis])
+     unchanged → skip    changed → render() (auto-hide: hidden items skipped, hide_graphic → transparent)
+                                  → transparent if not vis → save_png() (atomic) → NDIOut.set_frame() if g.ndi
+     pop_wake = earliest pop-up end → loop() re-renders then
      NDIOut.sync(active) removes senders for graphics switched off
 ```
-- The browser editor uses `POST /api/preview` (renders one graphic in preview mode, returns PNG + `X-Boxes` (item bounding boxes in canvas px) + `X-Notes`).
-- `GET /api/status` is polled every 2 s by the UI (`S.status`): running, last fetch time, error, catalog, roster, leaders, live values, logos, season info, ndi state, last-scorer text.
+- The browser editor uses `POST /api/preview` (renders one graphic in preview mode, returns PNG + `X-Boxes` (item bounding boxes in canvas px) + `X-Notes` + `X-Hidden` `{items:[bool], all:bool}`). `POST /api/popup_test?i=` = pop-up "Test now".
+- `GET /api/status` is polled every 2 s by the UI (`S.status`): running, last fetch time, error, catalog, roster, leaders, live values, logos, season info, ndi state, last-scorer text, `popups` (graphic indices on air now).
 
 ## Feed dict (what `build_feed` returns)
 ```
@@ -65,6 +69,8 @@ Vanilla HTML/CSS/JS, no frameworks or external assets. Dark theme; all colours, 
 **Header = live controls only:** `#health` chip (dot + state + age, second line = summary · last point, or the plain-language error; full text in its tooltip), `#ndiBadge`, Opponent logo `#h_opp`, Update now, Pause/Resume, save chip `#saved`, Open output folder, Settings, Shortcuts.
 - Health state (`renderStatus`): App not responding (poll failed) → Feed error / Problem (`status.error`; `plainErr()` rewrites common urllib errors) → Waiting for feed / Using saved data (no fetch yet) → Paused → Stale (last fetch older than max(30 s, 3×interval)) → Live. Age comes from `status.last` (server `HH:MM:SS`, same machine).
 - Save chip: `Saving…` / `✓ Saved HH:MM:SS` / red `SAVE FAILED – retry` (click = `flush()`), plus one error toast per failure streak (cleared on the next good save).
+
+**Undo/redo:** `hist[]`/`hi` = JSON snapshots of `S.project` minus `running`/`collapsed`; `save()` → `histMark()` (commit after 350 ms idle); `restore()` swaps the project in, jumps `gi` to the first changed graphic, re-selects surviving ids and saves. Max 100.
 
 **State:** `S` (state json), `gi` (graphic index), `sel`/`ms` (selection), `boxes`, `notes`. Inspector section open/closed state is remembered in `localStorage` (`sg.sec`) only — never in `project.json`.
 

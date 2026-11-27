@@ -344,7 +344,8 @@ def build_feed(root, our_team):
         for entry in grp:
             entry[1] = ov.get(entry[0], entry[1])
     return {"sport": root.tag, "u": u, "qh": qh, "game": game, "teams": teams, "players": players,
-            "catalog": catalog, "pkeys": pstats, "important": important, "ratio": ratio, "leaders": leaders, "last_scorers": last_scorers, "fetched": time.strftime("%H:%M:%S")}
+            "catalog": catalog, "pkeys": pstats, "important": important, "ratio": ratio, "leaders": leaders, "last_scorers": last_scorers, "fetched": time.strftime("%H:%M:%S"),
+            "score_key": (last_play or {}).get("key")}
 
 
 NON_SCORING = {"MISS", "ASSIST", "SUB", "FOUL", "TURNOVER", "REBOUND", "STEAL", "BLOCK", "TIMEOUT"}
@@ -371,13 +372,15 @@ def find_last_scorers(root):
         if c[2] not in ("", "TM") and (c[1] not in best or c[0] > best[c[1]][0]):
             best[c[1]] = c
     ls = {side: c[2] for side, c in best.items()}
+    key = None
     if best:
         top = max(best.values(), key=lambda c: c[0])
         ls["A"] = {"side": top[1], "num": top[2]}
+        key = ["bb", top[0]]                       # combined score at the last credited basket
     newest = max(cands, key=lambda c: c[0])
     lower = [c[0] for c in cands if c[0] < newest[0]]
     return ls, {"pts": str(newest[0] - (max(lower) if lower else 0)),
-                "type": SHOT_TYPES.get(newest[3].upper(), newest[3].title())}
+                "type": SHOT_TYPES.get(newest[3].upper(), newest[3].title()), "key": key}
 
 
 def _name_key(n):
@@ -417,7 +420,8 @@ def find_last_scorers_vb(root, els, players):
                     name, kind = m.group(1).split(";")[0], "Block"
             num = keys.get(side, {}).get(_name_key(name)) if name else None
             if num:
-                ls[side], ls["A"], last = num, {"side": side, "num": num}, {"pts": "1", "type": kind}
+                ls[side], ls["A"] = num, {"side": side, "num": num}
+                last = {"pts": "1", "type": kind, "key": ["vb", _play_no(g), _play_no(pl)]}
     return ls, last
 
 
@@ -873,7 +877,8 @@ def calc_text(it, g, feed):
     return out, "Result right now: " + out
 
 
-def item_text(it, g, feed):
+def item_core(it, g, feed):
+    """The item's value on its own (no prefix/suffix/case)."""
     st = it.get("stat", "")
     if st == "CUSTOM":
         core = it.get("text", "")
@@ -883,6 +888,30 @@ def item_text(it, g, feed):
         core = sample_for(st)
     else:
         core = value_for(feed, st, it.get("player") or g.get("player") or "")
+    return core
+
+
+EMPTY_MARKS = ("", "-", "\u2013", "\u2014")
+
+def is_hidden(it, g, feed):
+    """Auto-hide: item.hide_when = "empty" (no value, or a dash) | "zero" (also 0, 0.0, .000, 0%).
+    Never hides without live data, so the editor still shows placeholders."""
+    hw = it.get("hide_when") or ""
+    if not hw or feed is None or (it.get("kind") or "text") == "photo":
+        return False
+    core = str(item_core(it, g, feed)).strip()
+    if core in EMPTY_MARKS:
+        return True
+    if hw == "zero":
+        try:
+            return float(core.replace(",", "").rstrip("%")) == 0
+        except ValueError:
+            return False
+    return False
+
+
+def item_text(it, g, feed):
+    core = item_core(it, g, feed)
     s = "%s%s%s" % (it.get("prefix", ""), core, it.get("suffix", ""))
     c = it.get("case", "")
     return s.upper() if c == "upper" else s.lower() if c == "lower" else s.title() if c == "title" else s
@@ -1198,15 +1227,30 @@ def render(g, feed, hs_dir, preview=False, logos=None):
         img = Image.open(path).convert("RGBA")
     else:
         img = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
-    boxes, notes = [], []
+    boxes, notes, hide_all = [], [], False
     for it in g.get("items", []):
         if (it.get("kind") or "text") == "photo":
             box, note = draw_photo_item(img, it, g, feed, hs_dir, preview, logos)
         else:
-            box = draw_text_item(img, it, g, feed)
             note = calc_text(it, g, feed)[1] if it.get("stat") == "CALC" and feed is not None else ""
+            if is_hidden(it, g, feed):
+                hide_all = hide_all or bool(it.get("hide_graphic"))
+                note = ("Hidden on air right now (no value)" + (" - whole graphic hidden" if it.get("hide_graphic") else "")
+                        + (". " + note if note else ""))
+                if preview:                       # editor: show where it is, faded, with a placeholder value
+                    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+                    ph = dict(it, stat="CUSTOM", text=sample_for(it.get("stat", "")))
+                    box = draw_text_item(layer, ph, g, feed)
+                    layer.putalpha(layer.getchannel("A").point(lambda v: v * 35 // 100))
+                    img.alpha_composite(layer)
+                else:
+                    box = [0, 0, 0, 0]
+            else:
+                box = draw_text_item(img, it, g, feed)
         boxes.append(box)
         notes.append(note)
+    if hide_all and not preview:
+        img = Image.new("RGBA", img.size, (0, 0, 0, 0))
     return img, boxes, notes
 
 
@@ -1496,6 +1540,11 @@ class Engine:
         self.last = ""
         self.sigs, self.written = {}, {}
         self.track = None                        # score-change tracker (see track_scores)
+        self.score_n = 0                         # tracker: credited points so far (pop-up event key)
+        self.score_prev = None                   # last score event key seen (None = baseline not taken yet)
+        self.pop_t = {}                          # "A"/"H"/"V" -> time of the last credited point (pop-ups)
+        self.pop_force = {}                      # graphic index -> time of a "Test now"
+        self.pop_wake, self.pop_live = None, []
         self.ndi = NDIOut()
         load_season()
         self.want_fetch, self.dirty, self.next = True, True, 0
@@ -1506,6 +1555,7 @@ class Engine:
         root = ET.fromstring(urllib.request.urlopen(req, timeout=10).read())
         feed = build_feed(root, self.project.get("our_team", ""))
         self.track_scores(feed)
+        self.note_score(feed)
         ss = SEASON.get("U")
         if ss:                                           # let graphics show "as of" date / overall record
             feed["game"]["SEASON_ASOF"], feed["game"]["SEASON_RECORD"] = ss.get("asof", ""), ss.get("record", "")
@@ -1524,6 +1574,21 @@ class Engine:
             self.feed, self.stale = feed, False
             self.summary, self.last = summary.strip(), time.strftime("%H:%M:%S")
         save_snapshot(feed)
+
+    def note_score(self, feed):
+        """Pop-ups: a NEW credited point (event key went up) starts the pop-up timers.
+        The first look after launch / a feed change is only a baseline, and corrections never pop."""
+        key, a = feed.get("score_key"), (feed.get("last_scorers") or {}).get("A")
+        with self.lock:
+            prev, self.score_prev = self.score_prev, key
+            if prev is not None and key and a and key[0] == prev[0] and key > prev:
+                now = time.time()
+                self.pop_t["A"] = self.pop_t[a["side"]] = now
+
+    def popup_test(self, i):
+        with self.lock:
+            self.pop_force[i] = time.time()
+            self.dirty = True
 
     def track_scores(self, feed):
         """Feeds without play-by-play: credit the player whose scoring counters rose since the last refresh.
@@ -1569,10 +1634,12 @@ class Engine:
                 st["ls"][side] = number
                 st["ls"]["A"] = {"side": side, "num": number}
                 st["last"] = {"pts": "1" if feed["sport"] == "vbgame" else str(int(max(inc.values()))), "type": label}
+                self.score_n = getattr(self, "score_n", 0) + 1
         st["tot"], st["pts"] = cur, pts
         st["watching"] = sum(1 for v in cur.values() if any(v.values()))
         self.track = st
         feed["last_scorers"] = json.loads(json.dumps(st["ls"]))
+        feed["score_key"] = ["tr", getattr(self, "score_n", 0)]
         if st["last"]:
             feed["game"]["LAST_SCORE_PTS"], feed["game"]["LAST_SCORE_TYPE"] = st["last"]["pts"], st["last"]["type"]
             for k, lab in (("LAST_SCORE_PTS", None), ("LAST_SCORE_TYPE", None)):
@@ -1591,9 +1658,25 @@ class Engine:
             return
         hs = p.get("headshot_dir") or HEADSHOTS
         used, err, ndi_on = set(), "", {}
+        now, wake, live = time.time(), None, []
+        with self.lock:
+            pop_t, pop_force = dict(self.pop_t), dict(self.pop_force)
         for i, g in enumerate(p["graphics"]):
             if not g.get("items") and not g.get("background"):
                 continue
+            vis = True
+            if g.get("popup"):                   # pop-up: on air for N seconds after a point, transparent otherwise
+                try:
+                    secs = max(1.0, min(120.0, float(g.get("popup_secs") or 5)))
+                except (TypeError, ValueError):
+                    secs = 5.0
+                tok = g.get("popup_on") or "U"
+                side = "A" if tok == "A" else team_side(feed, tok)
+                until = max(pop_t.get(side, 0), pop_force.get(i, 0)) + secs
+                vis = now < until
+                if vis:
+                    live.append(i)
+                    wake = until if wake is None else min(wake, until)
             fn = slug(g.get("name"))
             folder = slug(g.get("folder")) if g.get("folder") else ""
             if (folder, fn) in used:
@@ -1616,11 +1699,14 @@ class Engine:
                     parts.append([path, _mtime(path) if path else 0, pl["num"] if pl else ""])
                 else:
                     parts.append(item_text(it, g, feed))
-            sig = hashlib.md5(json.dumps([g, parts, p["output_dir"], hs], sort_keys=True).encode()).hexdigest()
+            sig = hashlib.md5(json.dumps([g, parts, p["output_dir"], hs] + ([vis] if g.get("popup") else []),
+                                         sort_keys=True).encode()).hexdigest()
             if self.sigs.get(rel) == sig:
                 continue                     # nothing changed -> don't touch the file
             try:
                 img, _b, _n = render(g, feed, hs, logos=logos)
+                if not vis:
+                    img = Image.new("RGBA", img.size, (0, 0, 0, 0))
                 save_png(img, p["output_dir"], rel)
                 if rel in ndi_on:
                     self.ndi.set_frame(rel, ndi_on[rel], img)
@@ -1629,6 +1715,8 @@ class Engine:
             except Exception as e:
                 err = "%s: %s" % (rel, e)
         self.render_error = err
+        with self.lock:
+            self.pop_wake, self.pop_live = wake, live
         self.ndi.sync(ndi_on)                    # switched-off graphics stop being sent
 
     def loop(self):
@@ -1638,7 +1726,7 @@ class Engine:
                 p = self.project
                 due = p.get("running") and time.time() >= self.next
                 do_fetch = due or self.want_fetch
-                do_render = do_fetch or self.dirty
+                do_render = do_fetch or self.dirty or bool(self.pop_wake and time.time() >= self.pop_wake)
                 self.want_fetch = self.dirty = False
             if do_fetch:
                 try:
@@ -1658,6 +1746,7 @@ class Engine:
             if p.get("feed_url") != self.project.get("feed_url") or p.get("our_team") != self.project.get("our_team"):
                 self.want_fetch = True
                 self.track = None
+                self.score_prev = None
             self.project = p
             self.dirty = True
             self.next = min(self.next, time.time() + max(5, float(p.get("interval", 60) or 60)))
@@ -1708,7 +1797,7 @@ class Engine:
                     "error": self.fetch_error or self.render_error, "stale": self.stale and not self.last,
                     "summary": self.summary, "written": self.written,
                     "logos": self.logo_status(f), "season": self.season_status(),
-                    "lastscore": self.lastscore_text(),
+                    "lastscore": self.lastscore_text(), "popups": list(self.pop_live),
                     "ndi": {"live": self.ndi.live(), "error": self.ndi.error if any(g.get("ndi") for g in self.project["graphics"]) else ""},
                     "sport": f["sport"] if f else "", "catalog": f["catalog"] if f else DEFAULT_CATALOG,
                     "roster": roster, "names": names, "leaders": f["leaders"] if f else [], "values": values}
@@ -1764,10 +1853,13 @@ class Handler(BaseHTTPRequestHandler):
                 with ENGINE.lock:
                     feed, hs, logos = ENGINE.feed, ENGINE.project.get("headshot_dir") or HEADSHOTS, ENGINE.logo_cfg()
                 img, boxes, notes = render(g, feed, hs, preview=True, logos=logos)
+                hid = [is_hidden(it, g, feed) for it in g.get("items", [])]
                 buf = io.BytesIO()
                 img.save(buf, format="PNG", compress_level=1)
                 return self.send(200, buf.getvalue(), "image/png",
-                                 {"X-Boxes": json.dumps(boxes), "X-Notes": json.dumps(notes)})
+                                 {"X-Boxes": json.dumps(boxes), "X-Notes": json.dumps(notes),
+                                  "X-Hidden": json.dumps({"items": hid, "all": any(h and it.get("hide_graphic")
+                                                          for h, it in zip(hid, g.get("items", [])))})})
             if u.path == "/api/upload" and q.get("kind", [""])[0] == "season":
                 side = "O" if q.get("side", ["U"])[0] == "O" else "U"
                 name = os.path.basename(q.get("name", ["season.pdf"])[0]).replace(" ", "_")
@@ -1818,6 +1910,9 @@ class Handler(BaseHTTPRequestHandler):
                     os.remove(dest)
                     return self.send(200, {"ok": False, "error": "%s isn't a readable image." % name})
                 return self.send(200, {"ok": True, "file": name})
+            if u.path == "/api/popup_test":
+                ENGINE.popup_test(int(q.get("i", ["-1"])[0]))
+                return self.send(200, {"ok": True})
             if u.path == "/api/refresh":
                 with ENGINE.lock:
                     ENGINE.want_fetch = True
@@ -1900,6 +1995,7 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
 .hint{font-size:var(--fs-xs);color:var(--tx-3);line-height:1.45}
 .hint b{color:var(--tx-2);font-weight:600}
 .hint.err,.err{color:var(--bad)}
+.hint.ok{color:var(--ok);font-weight:600}
 .check{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--tx);font-size:var(--fs);min-height:var(--ctl)}
 .sec-h{font-size:var(--fs-xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--tx-3)}
 kbd{font:600 11px/1 var(--font);background:var(--surface-3);border:1px solid var(--line-3);border-bottom-width:2px;border-radius:4px;padding:2px 5px;color:var(--tx)}
@@ -1976,7 +2072,7 @@ aside{background:var(--surface);min-height:0;min-width:0}
 #gpanel{flex:0 1 auto;max-height:64%;overflow-y:auto;border-top:1px solid var(--line);padding:12px 12px 14px;background:var(--surface)}
 
 /* ---------- center: canvas ---------- */
-#center{position:relative;display:flex;align-items:center;justify-content:center;padding:16px 16px 30px;overflow:hidden;background:var(--stagebg);min-width:0}
+#center{position:relative;display:flex;align-items:center;justify-content:center;padding:16px 16px 36px;overflow:hidden;background:var(--stagebg);min-width:0}
 #stage{position:relative;line-height:0;background-color:#fff;
  background-image:linear-gradient(45deg,#cfd3da 25%,transparent 25%),linear-gradient(-45deg,#cfd3da 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#cfd3da 75%),linear-gradient(-45deg,transparent 75%,#cfd3da 75%);
  background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0;box-shadow:0 0 0 1px var(--line-2),0 10px 40px rgba(0,0,0,.5)}
@@ -2001,7 +2097,13 @@ aside{background:var(--surface);min-height:0;min-width:0}
 .hcard{pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 22px;border-radius:var(--r3);background:rgba(13,15,19,.88);color:var(--tx);text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.4)}
 .hcard b{font-size:var(--fs-lg)}
 .hcard span{color:var(--tx-2);font-size:var(--fs-sm)}
-#cbar{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:var(--fs-xs);color:var(--tx-3);pointer-events:none;font-variant-numeric:tabular-nums}
+#cbar{position:absolute;left:12px;right:12px;bottom:6px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;font-size:var(--fs-xs);color:var(--tx-3);pointer-events:none;font-variant-numeric:tabular-nums}
+#cbar .ub{display:flex;gap:6px}
+#cbar button{pointer-events:auto;height:24px;padding:0 8px;font-size:var(--fs-xs)}
+#cstate{justify-self:end;color:var(--warn);font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.h.hid{border-color:var(--warn);border-style:dotted}
+.gtag{font-size:9px;font-weight:700;letter-spacing:.05em;padding:2px 5px;border-radius:4px;border:1px solid var(--line-3);color:var(--tx-3)}
+.gtag.live{background:var(--warn);border-color:var(--warn);color:#2a1d00}
 
 /* ---------- right: inspector ---------- */
 .addbar{display:flex;align-items:center;gap:6px;padding:12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surface);z-index:2}
@@ -2095,6 +2197,13 @@ details.sec>.body{padding:2px 12px 16px}
    <div class="f"><span class="lab">Background image</span><button id="btnBg" title="Or drag an image anywhere onto this window. Use a PNG to keep transparency.">Choose image&hellip;</button><div class="hint">Or drop an image anywhere on the window. PNG keeps transparency.</div></div>
    <input type="file" id="fileBg" accept="image/*" hidden>
    <div class="f"><label class="check" for="gndi"><input type="checkbox" id="gndi">Send this graphic over NDI</label><div class="hint" id="gndiinfo"></div></div>
+   <div class="f"><label class="check" for="gpop"><input type="checkbox" id="gpop">Pop-up: only on air after a point</label>
+    <div id="popOpts" class="stack" style="display:none">
+     <div class="f"><label for="gpopon">Show it when</label><select id="gpopon"><option value="U">Our team scores</option><option value="O">Opponent scores</option><option value="A">Either team scores</option></select></div>
+     <div class="f"><label for="gpopsecs">Seconds on air</label><input id="gpopsecs" type="number" min="1" max="120"></div>
+     <button id="gpoptest" class="wide" title="Put this pop-up on air now, as if a point was just scored">Test now</button>
+     <div class="hint" id="gpopinfo"></div>
+    </div></div>
    <button id="gAll" class="wide">Make a card for every player&hellip;</button>
    <div class="two"><button id="gDup">Duplicate</button><button id="gDel" class="danger">Delete graphic</button></div>
   </div>
@@ -2102,7 +2211,7 @@ details.sec>.body{padding:2px 12px 16px}
  <section id="center" aria-label="Preview">
   <div id="stage"><img id="pv" alt="Preview of the selected graphic" draggable="false"><div id="handles"></div><div id="selui"></div><div id="marq"></div>
    <div id="hint"><div class="hcard"><b>No background yet</b><span>Drag an image anywhere onto this window, or</span><button id="hintBg">Choose image&hellip;</button></div></div></div>
-  <div id="cbar"></div>
+  <div id="cbar"><span class="ub"><button id="btnUndo" title="Undo (Cmd/Ctrl+Z)" disabled>&#8630; Undo</button><button id="btnRedo" title="Redo (Shift+Cmd/Ctrl+Z)" disabled>Redo &#8631;</button></span><span id="cinfo"></span><span id="cstate" role="status"></span></div>
   <div id="toasts" aria-live="polite"></div>
  </section>
  <aside id="right" aria-label="Item settings">
@@ -2149,6 +2258,8 @@ details.sec>.body{padding:2px 12px 16px}
      <div class="f"><label for="i_case">Letter case</label><select id="i_case"><option value="">As is</option><option value="upper">UPPERCASE</option><option value="lower">lowercase</option><option value="title">Title Case</option></select></div>
     </div>
     <div id="plSlotText"><div id="plBox" class="f"><label for="i_pl">Player</label><select id="i_pl"></select></div></div>
+    <div class="f" id="hideBox"><label for="i_hide">Hide on air</label><select id="i_hide"><option value="">Never</option><option value="empty">When it has no value</option><option value="zero">When it has no value or is 0</option></select>
+     <label class="check" for="i_hideall" id="hideAllRow"><input type="checkbox" id="i_hideall">Hide the whole graphic too (background and all)</label></div>
     <div id="noteSlotText"><div class="note" id="note" role="status"></div></div>
    </div></details>
    <details class="sec" id="secPic" open><summary>Picture</summary><div class="body stack" id="phBox">
@@ -2221,7 +2332,7 @@ details.sec>.body{padding:2px 12px 16px}
 <div id="pop" role="dialog" aria-labelledby="popT" hidden><div class="pt" id="popT"></div><div class="pm" id="popM"></div><div class="pb" id="popB"></div><div class="perr" id="popE" hidden></div>
  <div class="pbtns"><button id="popNo">Cancel</button><button id="popOk" class="pri">OK</button></div></div>
 <script>
-let S,gi=0,sel=null,ms=[],boxes=[],notes=[],lastSig='',lastFetch='',saveT,pvT,pvSeq=0,dirtyUI=false,dragging=false,offline=false;
+let S,gi=0,sel=null,ms=[],boxes=[],notes=[],hidden={items:[],all:false},lastSig='',lastFetch='',saveT,pvT,pvSeq=0,dirtyUI=false,dragging=false,offline=false;
 const $=id=>document.getElementById(id);
 const cur=()=>S&&S.project.graphics[gi];
 const ids=()=>{const g=cur();if(!g||sel==null)return[];if(!ms.includes(sel))ms=[sel];ms=ms.filter(i=>g.items.some(x=>x.id===i));return ms};
@@ -2234,7 +2345,7 @@ const kindOf=it=>it.kind||'text';
 const folderOf=g=>g.folder||'';
 const FIELDS=[['i_text','text'],['i_prefix','prefix'],['i_suffix','suffix'],['i_case','case'],['i_font','font'],['i_size','size'],['i_color','color'],['i_align','align'],['i_stroke','stroke'],['i_scolor','stroke_color'],['i_x','x'],['i_y','y'],
  ['i_w','w'],['i_h','h'],['i_fit','fit'],['i_focus','focus'],['i_shape','shape'],['i_rad','radius'],['i_bd','border'],['i_bdc','border_color'],['i_op','opacity'],
- ['i_psrc','photo_src'],['i_formula','formula'],['i_dec','decimals'],['i_cfmt','calc_fmt'],['i_lz','lead0'],['i_sh','shadow'],['i_shc','sh_color'],['i_sho','sh_opacity'],['i_shx','sh_x'],['i_shy','sh_y'],['i_shb','sh_blur'],['i_shs','sh_spread']];
+ ['i_psrc','photo_src'],['i_formula','formula'],['i_dec','decimals'],['i_cfmt','calc_fmt'],['i_lz','lead0'],['i_sh','shadow'],['i_shc','sh_color'],['i_sho','sh_opacity'],['i_shx','sh_x'],['i_shy','sh_y'],['i_shb','sh_blur'],['i_shs','sh_spread'],['i_hide','hide_when'],['i_hideall','hide_graphic']];
 const SH={shadow:false,sh_color:'#000000',sh_opacity:70,sh_x:10,sh_y:10,sh_blur:12,sh_spread:0};
 const D_TXT={case:'',prefix:'',suffix:'',player:'',formula:'',decimals:'1',calc_fmt:'',lead0:false};
 const D_PH={photo_src:'player',player:'',w:600,h:600,fit:'cover',focus:30,shape:'rounded',radius:40,border:0,border_color:'#ffffff',opacity:100};
@@ -2278,7 +2389,7 @@ document.addEventListener('keydown',e=>{if(popDone&&e.key==='Escape'){e.preventD
 function showKeys(anchor){
  const d=document.createElement('div');d.className='keys';
  const K=[['Click','Select an item'],['Shift / ⌘ / Ctrl + click','Add or remove from the selection'],['Drag on empty space','Select several'],['⌘ / Ctrl + A','Select every item'],
-  ['Esc','Deselect (closes popups and Settings first)'],['Arrow keys','Nudge 1 px'],['Shift + arrows','Nudge 10 px'],['Delete / Backspace','Delete the selected items'],
+  ['Esc','Deselect (closes popups and Settings first)'],['\u2318 / Ctrl + Z','Undo'],['Shift + \u2318 / Ctrl + Z','Redo'],['Arrow keys','Nudge 1 px'],['Shift + arrows','Nudge 10 px'],['Delete / Backspace','Delete the selected items'],
   ['Drag','Move (snaps to center, edges, other items)'],['Hold Alt / Option','Turn snapping off while dragging'],['Drag a corner grip','Resize, keeping the shape'],['Shift + corner grip','Resize freely'],
   ['Drop an image','Set the background (.ttf / .otf adds a font)']];
  K.forEach(([k,t])=>{const a=document.createElement('span'),b=document.createElement('span');k.split(' + ').forEach((p,i)=>{if(i)a.append(' + ');const q=document.createElement('kbd');q.textContent=p;a.append(q)});b.textContent=t;d.append(a,b)});
@@ -2288,7 +2399,7 @@ $('btnKeys').onclick=e=>showKeys(e.currentTarget);$('btnKeys2').onclick=e=>showK
 
 /* ---------- saving ---------- */
 function setSaved(state,text,tip){const b=$('saved');b.className='savechip '+state;b.textContent=text;b.disabled=state!=='err';b.title=tip||''}
-function save(){dirtyUI=true;if(!$('saved').classList.contains('err'))setSaved('busy','Saving…');clearTimeout(saveT);saveT=setTimeout(flush,250)}
+function save(){histMark();dirtyUI=true;if(!$('saved').classList.contains('err'))setSaved('busy','Saving…');clearTimeout(saveT);saveT=setTimeout(flush,250)}
 async function flush(){
  clearTimeout(saveT);if(!dirtyUI)return;dirtyUI=false;
  try{const r=await fetch('/api/project',{method:'POST',body:JSON.stringify(S.project)});const j=await r.json();
@@ -2298,6 +2409,28 @@ async function flush(){
   if(!was)toast('SAVE FAILED: your latest changes are not saved yet. Click the red button at the top to retry.','err',15000,'save')}
 }
 $('saved').onclick=()=>{if(dirtyUI){setSaved('err','Retrying…');$('saved').classList.add('err');flush()}};
+/* ---------- undo / redo: snapshots of the project (pause/resume and folder open/closed are not edits) ---------- */
+let hist=[],hi=-1,histT=0;
+const snap=()=>{const p=Object.assign({},S.project);delete p.running;delete p.collapsed;return JSON.stringify(p)};
+function histInit(){hist=[snap()];hi=0;histUI()}
+function histMark(){if(hi<0)return;clearTimeout(histT);histT=setTimeout(histCommit,350)}
+function histCommit(){clearTimeout(histT);if(hi<0)return;const s=snap();if(s===hist[hi])return;
+ hist=hist.slice(0,hi+1);hist.push(s);if(hist.length>100)hist.shift();hi=hist.length-1;histUI()}
+function histUI(){$('btnUndo').disabled=hi<=0;$('btnRedo').disabled=hi>=hist.length-1}
+function undo(){histCommit();if(hi>0)restore(--hi,'Undone')}
+function redo(){histCommit();if(hi<hist.length-1)restore(++hi,'Redone')}
+function restore(n,what){
+ const target=JSON.parse(hist[n]),was=S.project.graphics,keepSel=ids().slice();
+ const len=Math.max(was.length,target.graphics.length);let at=-1;
+ for(let i=0;i<len;i++)if(JSON.stringify(was[i])!==JSON.stringify(target.graphics[i])){at=i;break}
+ target.running=S.project.running;target.collapsed=S.project.collapsed;S.project=target;
+ gi=Math.max(0,Math.min(at>=0?at:gi,S.project.graphics.length-1));
+ buildAll();const g=cur(),still=keepSel.filter(id=>g.items.some(i=>i.id===id));if(still.length)setSel(still);
+ histUI();dirtyUI=true;clearTimeout(saveT);saveT=setTimeout(flush,250);
+ if(!$('saved').classList.contains('err'))setSaved('busy','Saving\u2026');
+ dropToasts('undo');toast(what+(at>=0&&g?' \u00b7 '+g.name:''),'info',1600,'undo');
+}
+$('btnUndo').onclick=undo;$('btnRedo').onclick=redo;
 addEventListener('pagehide',()=>{if(dirtyUI){navigator.sendBeacon('/api/project',new Blob([JSON.stringify(S.project)],{type:'application/json'}));dirtyUI=false}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
 
@@ -2308,7 +2441,7 @@ async function doPreview(){
  const g=cur();if(!g)return;const seq=++pvSeq;
  const r=await fetch('/api/preview',{method:'POST',body:JSON.stringify(g)});
  if(seq!==pvSeq||!r.ok)return;
- boxes=JSON.parse(r.headers.get('X-Boxes')||'[]');notes=JSON.parse(r.headers.get('X-Notes')||'[]');
+ boxes=JSON.parse(r.headers.get('X-Boxes')||'[]');notes=JSON.parse(r.headers.get('X-Notes')||'[]');hidden=JSON.parse(r.headers.get('X-Hidden')||'{"items":[],"all":false}');cState();
  const url=URL.createObjectURL(await r.blob()),img=$('pv'),old=img.src;
  img.onload=()=>{fit();if(!dragging)drawHandles();showNote();if(old.startsWith('blob:'))URL.revokeObjectURL(old)};
  img.src=url;$('hint').style.display=g.background?'none':'flex';
@@ -2318,13 +2451,13 @@ function fit(){
  const img=$('pv'),c=$('center'),nw=img.naturalWidth,nh=img.naturalHeight;if(!nw||!nh)return;
  const k=Math.max(.05,Math.min((c.clientWidth-32)/nw,(c.clientHeight-46)/nh)),w=Math.floor(nw*k)+'px',h=Math.floor(nh*k)+'px';
  if(img.style.width!==w||img.style.height!==h){img.style.width=w;img.style.height=h}
- $('cbar').textContent=nw+' × '+nh+' px · shown at '+Math.round(k*100)+'%';
+ $('cinfo').textContent=nw+' × '+nh+' px · shown at '+Math.round(k*100)+'%';
 }
 new ResizeObserver(fit).observe($('center'));
 function drawHandles(){
  const h=$('handles');h.innerHTML='';const g=cur();if(!g)return;const k=scale();const on=ids();
  g.items.forEach((it,n)=>{const b=boxes[n];if(!b)return;const d=document.createElement('div');
-  d.className='h'+(on.includes(it.id)?' sel':'');d.style.left=b[0]*k+'px';d.style.top=b[1]*k+'px';
+  d.className='h'+(on.includes(it.id)?' sel':'')+(hidden.items[n]?' hid':'');d.style.left=b[0]*k+'px';d.style.top=b[1]*k+'px';
   d.style.width=Math.max(10,(b[2]-b[0])*k)+'px';d.style.height=Math.max(10,(b[3]-b[1])*k)+'px';
   d.onpointerdown=e=>startDrag(e,it,d);h.appendChild(d)});
  drawSelUI();
@@ -2470,7 +2603,7 @@ function fillInsp(){
  $(photo?'noteSlotPh':src==='CALC'?'noteSlotCalc':'noteSlotText').appendChild($('note'));
  show('statWrap',src!=='CUSTOM'&&src!=='CALC');show('i_text_wrap',src==='CUSTOM');
  show('calcBox',src==='CALC');if(src==='CALC')fillCalcStat();
- shadowUI(it);liveVal();showNote();
+ show('hideAllRow',!!it.hide_when);shadowUI(it);liveVal();showNote();
 }
 function shadowUI(it){show('shBox',!!it.shadow);$('shTag').textContent=it.shadow?'On':'Off'}
 function liveVal(){
@@ -2479,7 +2612,7 @@ function liveVal(){
 }
 for(const [id,k] of FIELDS)$(id).addEventListener('input',()=>{
  const it=item();if(!it)return;const el=$(id);it[k]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;
- if(k==='shadow')shadowUI(it);changed()});
+ if(k==='shadow')shadowUI(it);if(k==='hide_when')show('hideAllRow',!!it.hide_when);changed()});
 $('i_formula').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
 $('i_pl').onchange=e=>{const it=item();if(!it)return;it.player=e.target.value;changed()};
 $('i_src').onchange=e=>{const it=item();if(!it)return;const v=e.target.value;
@@ -2506,6 +2639,8 @@ function renderList(){
  const row=(g,n,kid)=>{const d=document.createElement('div');d.className='g'+(n===gi?' act':'')+(kid?' kid':'');d.tabIndex=0;d.setAttribute('role','button');d.dataset.k='g'+n;
   if(n===gi)d.setAttribute('aria-current','true');
   const nm=document.createElement('span');nm.className='nm';nm.textContent=g.name;nm.title=g.name;d.appendChild(nm);
+  if(g.popup){const t=document.createElement('span'),lv=((S.status&&S.status.popups)||[]).includes(n);t.className='gtag'+(lv?' live':'');t.textContent='POP';
+   t.title=lv?'Pop-up: on air now':'Pop-up: shows after a point';d.appendChild(t)}
   const er=g.ndi&&ndiErr(),nb=document.createElement('button');nb.className='ndi'+(g.ndi?(er?' err':' on'):'');nb.textContent=er?'NDI !':'NDI';nb.dataset.k='n'+n;
   nb.setAttribute('aria-pressed',g.ndi?'true':'false');nb.setAttribute('aria-label','Send '+g.name+' over NDI');
   nb.title=g.ndi?(er?'NDI is on but not working: '+er:'Sending over NDI - click to stop'):'Click to send over NDI';
@@ -2544,7 +2679,13 @@ function renderFolderSel(){const el=$('gfolder');el.innerHTML='';opt(el,'','(No 
 const fileLabel=()=>{$('gfile').textContent='Saves as '+(cur().folder?slug(cur().folder)+'/':'')+slug(cur().name)+'.png'};
 function ndiInfo(){const n=(S.status&&S.status.ndi)||{},c=cur();const e=$('gndiinfo');if(!c||!c.ndi){e.textContent='Off. When on, it appears as an NDI source on this computer.';e.className='hint';return}
  e.className='hint'+(n.error?' err':'');e.textContent=n.error||('Source name: "'+((S.project.ndi_prefix||'Stat Graphics')+' - '+(c.folder?c.folder+' / ':'')+c.name)+'"')}
-function renderGraphic(){$('gndi').checked=!!cur().ndi;ndiInfo();$('gname').value=cur().name;renderFolderSel();fileLabel();buildPlayerSel($('gplayer'),'(none)',cur().player||'')}
+function popInfo(){const g=cur();if(!g)return;show('popOpts',!!g.popup);if(!g.popup){cState();return}
+ const on=((S.status&&S.status.popups)||[]).includes(gi);
+ $('gpopinfo').textContent=on?'On air now.':'Transparent on air until the next point. Tip: use Player "Last player to score" and Game "Last point" items.';
+ $('gpopinfo').className='hint'+(on?' ok':'');cState()}
+function cState(){const g=cur();let t='';if(hidden.all)t='Hidden on air right now (an item has no value)';
+ else if(g&&g.popup&&!((S.status&&S.status.popups)||[]).includes(gi))t='Pop-up: transparent on air until the next point';$('cstate').textContent=t;$('cstate').title=t}
+function renderGraphic(){const g=cur();$('gpop').checked=!!g.popup;$('gpopon').value=g.popup_on||'U';$('gpopsecs').value=g.popup_secs||5;popInfo();$('gndi').checked=!!cur().ndi;ndiInfo();$('gname').value=cur().name;renderFolderSel();fileLabel();buildPlayerSel($('gplayer'),'(none)',cur().player||'')}
 function buildLogoSels(){
  const L=(S.status&&S.status.logos)||{files:[],auto_opp:'',auto_our:''},P=S.project;
  const fill=(el,val,auto,who)=>{const was=document.activeElement===el;if(was)return;el.innerHTML='';
@@ -2581,6 +2722,10 @@ $('gname').onchange=()=>{cur().name=uniq(cur().name||'Graphic',gi,folderOf(cur()
 $('gfolder').onchange=e=>moveGraphic(gi,e.target.value);
 $('gplayer').onchange=e=>{cur().player=e.target.value;changed()};
 $('gndi').onchange=e=>{cur().ndi=e.target.checked;save();renderList();ndiInfo()};
+$('gpop').onchange=e=>{const g=cur();g.popup=e.target.checked;if(g.popup){if(!g.popup_on)g.popup_on='U';if(!g.popup_secs)g.popup_secs=5}save();renderGraphic();renderList()};
+$('gpopon').onchange=e=>{cur().popup_on=e.target.value;save()};
+$('gpopsecs').oninput=e=>{const v=Number(e.target.value);if(v>0){cur().popup_secs=Math.min(120,v);save()}};
+$('gpoptest').onclick=()=>{const secs=cur().popup_secs||5;fetch('/api/popup_test?i='+gi,{method:'POST'}).then(()=>toast('Pop-up on air for '+secs+' s (test).','info',2500)).catch(()=>toast('Cannot reach the app - is it still running?','err'))};
 $('gFolder').onclick=addFolder;
 $('gNew').onclick=()=>{const f=folderOf(cur());addGraphic({name:uniq('Graphic',-1,f),background:'',folder:f,player:'',items:[]});save();buildAll()};
 $('gDup').onclick=()=>{const c=JSON.parse(JSON.stringify(cur()));c.name=uniq(c.name+' copy',-1,folderOf(c));c.items.forEach(i=>i.id=rid());addGraphic(c);save();buildAll()};
@@ -2622,6 +2767,8 @@ function delSel(){const on=ids();if(!on.length)return;cur().items=cur().items.fi
 $('tDup').onclick=dupSel;$('tDel').onclick=delSel;$('mDup').onclick=dupSel;$('mDel').onclick=delSel;
 document.addEventListener('keydown',e=>{
  if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))return;
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+ if(e.ctrlKey&&!e.metaKey&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();setSel(cur().items.map(i=>i.id));return}
  if(e.key==='Escape'){if(setOpen()){closeSettings(true);return}setSel([]);return}
  const its=selItems();if(!its.length)return;
@@ -2685,10 +2832,10 @@ async function poll(){
   const sig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);
   if(sig!==lastSig){lastSig=sig;buildLogoSels();renderSeason();buildPlayerSel($('gplayer'),'(none)',cur().player||'');if(!dragging)fillInsp()}
   if(S.status.last!==lastFetch){lastFetch=S.status.last;if(!dragging)preview()}
-  const ne=ndiErr();if(ne!==poll.ne){poll.ne=ne;renderList()}
+  const ne=ndiErr(),pp=JSON.stringify(S.status.popups||[]);if(ne!==poll.ne||pp!==poll.pp){poll.ne=ne;poll.pp=pp;renderList();popInfo()}
   liveVal();renderStatus();ndiInfo()}catch(e){offline=true;renderStatus()}
 }
-(async()=>{S=await (await fetch('/api/state')).json();lastSig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);lastFetch=S.status.last;poll.ne=ndiErr();buildAll();renderStatus();setInterval(poll,2000)})();
+(async()=>{S=await (await fetch('/api/state')).json();lastSig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season]);lastFetch=S.status.last;poll.ne=ndiErr();poll.pp=JSON.stringify(S.status.popups||[]);buildAll();histInit();renderStatus();setInterval(poll,2000)})();
 </script></body></html>
 """
 

@@ -4,7 +4,7 @@
 ```bash
 python3 -m unittest discover -s tests -v
 ```
-`tests/test_core.py` covers: feed parsing of the real men's VB fixture, last-scorer tracker sequence (kill → correction → new set), formula engine incl. failure cases, logo auto-match, NDI struct layout, and the season PDF parser/lookup (skipped without `pdfplumber`). Sets `STATGFX_HOME` to a temp dir before importing, so it never touches `~/StatGraphics`.
+`tests/test_core.py` covers: feed parsing of the real men's VB fixture, last-scorer tracker sequence (kill → correction → new set), formula engine incl. failure cases, logo auto-match, NDI struct layout, the season PDF parser/lookup (skipped without `pdfplumber`), auto-hide rules + whole-graphic hide, and pop-up timing (baseline never pops, a kill pops, it ends after N s, corrections don't pop, opponent trigger ignores our points, Test now). Sets `STATGFX_HOME` to a temp dir before importing, so it never touches `~/StatGraphics`.
 
 ## Run the app headless against a simulated feed
 ```bash
@@ -22,7 +22,7 @@ Pattern used during development: open `http://127.0.0.1:PORT`, call into page gl
 ```bash
 tests/ui/run.sh            # OUT=/some/dir to keep the screenshots
 ```
-Builds a throw-away project (`tests/ui/make_project.py`: background, 8 text items incl. Math + Season, headshot, logo, 2 folders, NDI on one graphic), uploads the season PDF, then `tests/ui/flows.js` drives every editor flow at 1280×720 and 1920×1080: click/shift/marquee select, group + single grip resize, align/center, drag with snap guide + readout, keyboard nudges/Esc/Ctrl+A, add text/headshot/logo, Math (result + error under the formula), Season source, header logo, folder create/rename/delete and graphic new/rename/delete via popovers, every-player popover, settings drawer (doesn't cover canvas), logo + season uploads (toasts), NDI pill error state, pause/resume, bad feed URL → red health chip, simulated save failure → red SAVE FAILED + retry, shortcuts, Tab reachability, labels/names, no horizontal scroll, **zero console errors and no native dialogs**.
+Builds a throw-away project (`tests/ui/make_project.py`: background, 8 text items incl. Math + Season, headshot, logo, 2 folders, NDI on one graphic), uploads the season PDF, then `tests/ui/flows.js` drives every editor flow at 1280×720 and 1920×1080: click/shift/marquee select, group + single grip resize, align/center, drag with snap guide + readout, keyboard nudges/Esc/Ctrl+A, add text/headshot/logo, Math (result + error under the formula), Season source, header logo, folder create/rename/delete and graphic new/rename/delete via popovers, every-player popover, settings drawer (doesn't cover canvas), logo + season uploads (toasts), NDI pill error state, pause/resume, bad feed URL → red health chip, simulated save failure → red SAVE FAILED + retry, undo/redo (keys, button, deleted graphic comes back, text-field undo untouched, Pause not undone), auto-hide (note, amber outline, whole-graphic banner), pop-up (POP tag, Test now on air, goes off after its seconds), shortcuts, Tab reachability, labels/names, no horizontal scroll, **zero console errors and no native dialogs**.
 
 Round-trip check used for the redesign: load an old project, `save(); await flush()` from the page, diff `project.json` (identical, also identical to the old UI after selecting every item).
 
@@ -47,7 +47,7 @@ Turn NDI on for a graphic and check the log: `create 'Stat Graphics - <name>'`, 
 
 ## Real-world verification checklist (not yet done by a human)
 1. NDI Tools installed → a graphic with NDI on appears in ProVideoPlayer's NDI sources; transparency looks right (watch for dark/fringed edges = alpha premultiplication issue); no stutter in other NDI inputs.
-2. Live men's VB game: refresh 5 s; status bar shows "Last point: …" after the first kill/ace/block; double block credits one player; set change blanks it.
+2. Live men's VB game (also: a pop-up graphic set to Our team scores should appear for N s after each UBCO kill/ace/block and nothing after opponent errors): refresh 5 s; status bar shows "Last point: …" after the first kill/ace/block; double block credits one player; set change blanks it.
 3. Opponent logo dropdown flips logos on all graphics; Auto finds the file for a real opponent id.
 4. Season PDF upload on the Mac (`pip install pdfplumber`), then a graphic with `PS:` stats for a real roster; try an **opponent** PDF and a **basketball/soccer** season PDF (parser unverified there).
 5. Long soak: leave running a full match; confirm CPU/memory flat and PNGs only rewritten on change.

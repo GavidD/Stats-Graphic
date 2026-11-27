@@ -117,6 +117,33 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  ok(await E(()=>getComputedStyle($('saved')).backgroundColor==='rgb(255, 107, 107)'),'SAVE FAILED is red');ok(await toastHas('SAVE FAILED'),'save failure toast');
  await shot('savefail');await p.unroute('**/api/project');await p.click('#saved');await wait(900);
  ok((await E(()=>$('saved').textContent)).includes('Saved'),'retry saves');ok(!(await E(()=>!!document.querySelector('.toast[data-tag=save]'))),'save-failed toast cleared after retry');
+ // --- undo / redo ---
+ await E(()=>{gi=0;buildAll()});await wait(600);await E(()=>setSel(['t1']));await wait(200);await p.focus('#btnUndo').catch(()=>{});await E(()=>document.activeElement.blur());
+ const ux=await E(()=>item().x);await p.keyboard.press('Shift+ArrowRight');await wait(600);
+ ok(await E(()=>!$('btnUndo').disabled),'undo enabled after an edit');
+ await p.keyboard.press('Control+z');await wait(400);ok((await E(()=>cur().items.find(i=>i.id==='t1').x))===ux,'Ctrl+Z undoes the nudge');
+ await p.keyboard.press('Control+Shift+z');await wait(400);ok((await E(()=>cur().items.find(i=>i.id==='t1').x))===ux+10,'Ctrl+Shift+Z redoes it');
+ const gcount=await E(()=>S.project.graphics.length);await p.click('#gDel');await wait(200);await p.click('#popOk');await wait(600);
+ await p.click('#btnUndo');await wait(500);ok((await E(()=>S.project.graphics.length))===gcount,'Undo button brings back a deleted graphic');
+ await E(()=>setSel(['t1']));await wait(200);await p.click('#i_prefix');await p.keyboard.type('X');await p.keyboard.press('Control+z');await wait(500);
+ ok((await E(()=>S.project.graphics.length))===gcount,'Ctrl+Z inside a text field stays a text undo');
+ const run0=await E(()=>S.project.running);await p.click('#btnRun');await wait(500);await p.keyboard.press('Escape');await p.keyboard.press('Control+z');await wait(400);
+ ok((await E(()=>S.project.running))===!run0,'Pause/Resume is not undone');await p.click('#btnRun');await wait(300);
+ // --- auto-hide ---
+ await E(()=>setSel(['t1']));await wait(300);await p.selectOption('#i_pl','A:@last');await p.selectOption('#i_hide','empty');await wait(1000);
+ ok((await E(()=>$('note').textContent)).startsWith('Hidden on air'),'hidden item note: '+await E(()=>$('note').textContent));
+ ok(await E(()=>$('handles').children[0].classList.contains('hid')),'hidden item outlined');ok(await E(()=>$('hideAllRow').style.display!=='none'),'whole-graphic option appears');
+ await p.check('#i_hideall');await wait(1000);ok((await E(()=>$('cstate').textContent)).includes('Hidden on air'),'canvas bar says whole graphic hidden');await shot('autohide');
+ await p.uncheck('#i_hideall');await p.selectOption('#i_hide','');await wait(800);ok((await E(()=>$('cstate').textContent))==='','hide off again');
+ // --- pop-up ---
+ await p.check('#gpop');await wait(300);ok(await E(()=>$('popOpts').style.display!=='none'),'pop-up options shown');
+ ok(await E(()=>!!$('glist').querySelector('.g.act .gtag')),'POP tag in list');
+ await p.fill('#gpopsecs','3');await wait(700);await p.click('#gpoptest');let live=false;
+ for(let i=0;i<12&&!live;i++){await wait(400);live=await E(()=>!!$('glist').querySelector('.g.act .gtag.live'))}
+ ok(live,'Test now puts the pop-up on air');ok((await E(()=>$('gpopinfo').textContent)).startsWith('On air'),'pop-up info says on air');await shot('popup');
+ let off=false;for(let i=0;i<20&&!off;i++){await wait(400);off=await E(()=>!$('glist').querySelector('.g.act .gtag.live'))}
+ ok(off,'pop-up goes off air after its seconds');ok((await E(()=>$('cstate').textContent)).includes('Pop-up'),'canvas bar explains pop-up is transparent');
+ await p.uncheck('#gpop');await wait(300);
  // --- shortcuts + empty state ---
  await p.click('#btnKeys');await wait(200);ok((await E(()=>$('popB').querySelectorAll('kbd').length))>10,'shortcuts popover');await shot('shortcuts');await p.keyboard.press('Escape');
  await E(()=>{gi=S.project.graphics.findIndex(g=>!g.background);buildAll()});await wait(700);await shot('empty');
