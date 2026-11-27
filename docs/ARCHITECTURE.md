@@ -58,8 +58,22 @@ leaders: [[key,label]]   important: [[key,label]]   ratio: {...}   pkeys: [...] 
 `POST /api/project` (whole project JSON) · `/api/preview` (graphic JSON → PNG) · `/api/upload?kind=bg|font|headshot|logo&name=` (raw body) · `/api/upload?kind=season&side=U|O&name=x.pdf` · `/api/season_clear?side=` · `/api/refresh` · `/api/open?what=output|headshots|logos`
 
 ## Frontend (inside `PAGE`)
-- State: `S` (state json), `gi` (graphic index), `sel`/`ms` (selection), `boxes`, `notes`.
-- Preview loop: `changed()` = `save()` (debounced 250 ms POST) + `preview()` (debounced 90 ms).
-- Canvas overlay: `#handles` (one div per item) + `#selui` (group box, 8 resize grips, snap guides) + `#marq` (marquee).
-- Moving: `startDrag` (shift/ctrl/cmd-click toggles; drags whole selection; `snapMove` snaps edges/centers to canvas + other items within 8 screen px; Alt disables).
-- Resizing: `startResize` — corners keep aspect (Shift = free), edges single axis; text scales `size` (+`stroke`), photos scale `w/h`; positions scale about the opposite edge/corner. Live preview throttled to ~130 ms.
+Vanilla HTML/CSS/JS, no frameworks or external assets. Dark theme; all colours, spacing, radii and font sizes are CSS variables on `:root` (`--surface`, `--tx-2`, `--ctl`, `--s1..s5`, …). One control style (30 px high, `:focus-visible` ring); labels are sentence case and tied to inputs with `for=`; section headings use `.sec-h`.
+
+**Layout (three zones, `main` grid):** `#left` (graphics list `#glist` + "This graphic" block `#gpanel`) · `#center` (canvas, neutral surround) · `#right` inspector. `⚙` opens the **settings drawer** `#settings`: it *replaces* the inspector column (`body.set-open`) so it never covers the canvas, which re-fits. Panels scroll independently; under 820 px height the left panel scrolls as one. Column widths shrink by breakpoint (1150 / 1300 / 1440 / 1600 / 1800 px).
+
+**Header = live controls only:** `#health` chip (dot + state + age, second line = summary · last point, or the plain-language error; full text in its tooltip), `#ndiBadge`, Opponent logo `#h_opp`, Update now, Pause/Resume, save chip `#saved`, Open output folder, Settings, Shortcuts.
+- Health state (`renderStatus`): App not responding (poll failed) → Feed error / Problem (`status.error`; `plainErr()` rewrites common urllib errors) → Waiting for feed / Using saved data (no fetch yet) → Paused → Stale (last fetch older than max(30 s, 3×interval)) → Live. Age comes from `status.last` (server `HH:MM:SS`, same machine).
+- Save chip: `Saving…` / `✓ Saved HH:MM:SS` / red `SAVE FAILED – retry` (click = `flush()`), plus one error toast per failure streak (cleared on the next good save).
+
+**State:** `S` (state json), `gi` (graphic index), `sel`/`ms` (selection), `boxes`, `notes`. Inspector section open/closed state is remembered in `localStorage` (`sg.sec`) only — never in `project.json`.
+
+**Inspector (`fillInsp`)** — header (item kind + Duplicate/Delete) and `<details class="sec">` sections, shown by item type: text → Content, Text style, Shadow, Position & size; picture → Picture, Shadow, Position & size (W/H live here). `#plBox` (player) and `#note` (preview note) are *moved* into the right slot (`plSlotText/plSlotPh`, `noteSlotText/noteSlotCalc/noteSlotPh`); for Math items the note ("Result right now" / error) sits directly under the formula. `showNote()` colours notes ok/warn. Multi-select shows `#multi` (align, center, duplicate, delete).
+
+**Dialogs:** no `alert/confirm/prompt`. `toast(msg, kind, ms, tag)` (non-blocking, `aria-live`) for results; `ask({anchor,title,msg,input,ok,danger,body,validate,info})` → Promise, a small popover anchored to the button (Esc / click outside = cancel, Enter = OK, destructive ones focus Cancel). Used for folder new/rename/delete, delete graphic, "card for every player", and the Shortcuts list.
+
+**Preview loop:** `changed()` = `save()` (debounced 250 ms POST) + `preview()` (debounced 90 ms). `fit()` sizes `#pv` to the largest size that fits `#center` (ResizeObserver); `scale()` = displayed/natural width, so overlays work at any zoom.
+
+**Canvas overlay:** `#handles` (one div per item, two-tone dashed so it shows on light and dark art) + `#selui` (group box drawn `PAD`=5 screen px *outside* the items, 8 grips with a 27 px hit area — edge grips hidden on boxes < 46 px — magenta snap guides with a dark halo, `.rd` readout) + `#marq` (marquee).
+- Moving: `startDrag` (shift/ctrl/cmd-click toggles; drags whole selection; `snapMove` snaps edges/centers to canvas + other items within 8 screen px; Alt disables). Readout shows X/Y.
+- Resizing: `startResize` — measured from where the grip was grabbed (no jump from the outside-the-box grips); corners keep aspect (Shift = free), edges single axis; text scales `size` (+`stroke`), photos scale `w/h`; positions scale about the opposite edge/corner. Readout shows W×H (photo), Size (text) or group W×H. Live preview throttled to ~130 ms; the inspector is never rebuilt during a drag (`syncFields` only).

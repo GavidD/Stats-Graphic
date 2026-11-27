@@ -40,3 +40,33 @@ Checked and **not** a problem: no horizontal scroll at 1280×720; the preview de
 - **Design system.** CSS variables, one control height (32 px), focus-visible rings, and a "Shortcuts" popover.
 
 One alternative worth considering: rather than a drawer, put settings on a **second tab of the left panel** ("Graphics | Settings"). It's simpler, has nothing that can overlap the canvas, and is still one click away. I lean towards the drawer, because it frees the left column entirely during a show.
+
+---
+
+# Phase 2 — what changed (2026-11-27)
+
+After screenshots: `docs/screenshots/after/<W>x<H>_<state>.png` (states: `none text photo multi formula season dragging` from the audit set, plus `marquee group_resize drag_snap pop_folder pop_delete settings ndi feederror savefail shortcuts empty`). Behaviour, data model, spec strings, API and element ids are unchanged; an old `project.json` loads and saves byte-identical.
+
+| # | Problem | Fix |
+|---|---|---|
+| 1 | SAVE FAILED grey | Save chip turns solid red `SAVE FAILED – retry` (click retries), plus an error toast; cleared on the next good save. |
+| 2–4 | Feed errors / status truncated, no freshness signal | Header health chip: **Live / Paused / Stale / Waiting for feed / Feed error / App not responding**, "updated 12 s ago", second line = score summary · last point, or the plain-language error (`Feed file not found: …`, `Cannot reach the feed server…`). Whole chip turns red on errors; full raw text in the tooltip. |
+| 5 | NDI failure hidden | Header badge "NDI not working" whenever NDI is on but unavailable; list pills turn red `NDI !` with the error as tooltip; active row no longer blue-on-blue. |
+| 6 | Blocking dialogs | Toasts for results, anchored popovers for name/confirm (same wording). Deletes still need an explicit click; Cancel is focused by default. |
+| 7 | Math result off-screen | Formula is a monospace box at the top of Content with the green "Result right now" / amber error directly under it. |
+| 8 | Left panel did two jobs | Rarely-used settings moved to the ⚙ Settings drawer (Stats feed · Output · Logos · Headshots · Season stats PDF). Left = graphics list + "This graphic". |
+| 9 | Small canvas | Canvas fits width *and* height (1280×720: 640 → 740 px wide); size/zoom shown under it. |
+| 10 | Selection hard to see | Two-tone outlines, group box outside the items, bigger grips with 27 px hit areas, haloed magenta guides, X/Y and W×H readout while dragging/resizing. |
+| 11 | Ambiguous Delete | "Delete graphic" (red text) at the bottom of the graphic block; item Delete lives in the item header; folder ✎/✕ only on hover/focus. |
+| 12 | Long inspector | Collapsible sections by item type (Content, Text style / Picture, Shadow with On/Off tag, Position & size); open state remembered per browser. |
+| 13 | Inconsistent controls | One design system (CSS variables, 30 px controls, sentence-case labels, one primary button: Update now). |
+| 14 | Keyboard gaps | Graphics rows, folder buttons and NDI pills are Tab-reachable (Enter/Space), visible focus ring everywhere, every input labelled, Shortcuts popover (`?`). |
+| 15 | Weak empty states | "No background yet" card with a Choose image button; notes coloured ok/warn. |
+
+Intentionally **not** changed: rendering, feed parsing, saving (debounce 250 ms, `pagehide` beacon), NDI, last-scorer tracking, formulas, season PDF parsing, season column labels ("Attack K" comes from the parser), keyboard shortcut set, drag-to-folder.
+
+Small interaction differences worth knowing:
+- Resize is measured from where the grip was grabbed (grips now sit 5 px outside the box), so there's no jump on grab. Edge grips are hidden on boxes under 46 px (corners still work).
+- "Make a card for every player" is one popover (team + count) instead of prompt + confirm. The new folder is only created when you press Create (before, cancelling at the confirm step left an empty folder behind).
+- Selecting an item on the canvas closes the Settings drawer. Esc closes popovers first, then Settings, then deselects.
+- The save chip can be clicked to retry a failed save.

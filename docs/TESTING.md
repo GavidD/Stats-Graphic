@@ -18,6 +18,14 @@ Edit the XML file (e.g. bump `<attack k="2"…>` and `hpoints`) and POST `/api/r
 ## UI tests with Playwright (Chromium is pre-installed in the Claude sandbox; locally `pip install playwright && playwright install chromium`)
 Pattern used during development: open `http://127.0.0.1:PORT`, call into page globals (`cur()`, `ids()`, `boxes`, `scale()`) with `page.evaluate`, drive real mouse events (`page.mouse.move/down/up`) for drag, marquee, grips. Checks done: click/shift-click/marquee selection, empty-click deselect, snap guides appear while dragging, resize via SE grip for one item and a group, align + center buttons, Math (formula) inspector (`#i_formula` note text), header logo dropdown → preview pixel color, season source dropdown (21 options) and info text, `+ Logo`. Use **short text stats** so boxes stay on canvas.
 
+## Full UI smoke test (Playwright)
+```bash
+tests/ui/run.sh            # OUT=/some/dir to keep the screenshots
+```
+Builds a throw-away project (`tests/ui/make_project.py`: background, 8 text items incl. Math + Season, headshot, logo, 2 folders, NDI on one graphic), uploads the season PDF, then `tests/ui/flows.js` drives every editor flow at 1280×720 and 1920×1080: click/shift/marquee select, group + single grip resize, align/center, drag with snap guide + readout, keyboard nudges/Esc/Ctrl+A, add text/headshot/logo, Math (result + error under the formula), Season source, header logo, folder create/rename/delete and graphic new/rename/delete via popovers, every-player popover, settings drawer (doesn't cover canvas), logo + season uploads (toasts), NDI pill error state, pause/resume, bad feed URL → red health chip, simulated save failure → red SAVE FAILED + retry, shortcuts, Tab reachability, labels/names, no horizontal scroll, **zero console errors and no native dialogs**.
+
+Round-trip check used for the redesign: load an old project, `save(); await flush()` from the page, diff `project.json` (identical, also identical to the old UI after selecting every item).
+
 ## JS syntax check
 ```bash
 python3 - <<'EOF'

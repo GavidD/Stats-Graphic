@@ -18,6 +18,7 @@ python3 -m pip install pillow            # required
 python3 -m pip install pdfplumber        # optional: season-stats PDF upload
 python3 stat_graphics.py                 # opens http://127.0.0.1:8765 ; data in ~/StatGraphics
 python3 -m unittest discover -s tests -v # 9 tests, no network (uses tests/fixtures)
+tests/ui/run.sh                          # Playwright: every editor flow at 1280x720 + 1920x1080, zero console errors
 ```
 Env vars: `STATGFX_HOME` (data dir, use a temp dir in tests), `STATGFX_PORT` (8765), `STATGFX_NOBROWSER=1`, `NDI_LIB` (path to libndi), `NDI_RUNTIME_DIR_V6/V5/...`.
 Pointing `feed_url` at a `file:///...xml` works and is the way to simulate a game (edit the file → app sees the change). Minimum refresh interval is clamped to 5 s.
@@ -38,6 +39,7 @@ Pointing `feed_url` at a `file:///...xml` works and is the way to simulate a gam
 - **Single file on purpose** (the user copies one file around). If you split it, keep a single-file build or tell him.
 - `PAGE` is a **raw string**: never put `"""` inside it. Check JS with: extract the `<script>` body to a file and run `node --check`.
 - `python3 -m py_compile stat_graphics.py` after every edit; run the unit tests; for UI changes drive the page with Playwright (see `TESTING.md`).
+- UI design system: CSS variables on `:root`, `toast()` / `ask()` instead of alert/confirm/prompt (never reintroduce native dialogs), settings live in the `#settings` drawer, inspector sections are `<details class="sec">`. See ARCHITECTURE.md → Frontend.
 - Selection model in JS: `sel` = primary id, `ms` = all selected ids; always read via `ids()` / `selItems()`; `item()` returns the item only when exactly one is selected. Preview boxes come from the server (`X-Boxes` header) in canvas px; `scale()` converts to screen px.
 - Item `x,y`: photo/logo = **center**; text = left/center/right edge per `align`, vertical middle.
 - Saving: never write `project.json` non-atomically; corrupt files are quarantined (`.corrupt-<ts>`) and `.bak` is tried.
