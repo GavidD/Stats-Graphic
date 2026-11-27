@@ -1,0 +1,45 @@
+# Testing
+
+## Unit tests (fast, offline)
+```bash
+python3 -m unittest discover -s tests -v
+```
+`tests/test_core.py` covers: feed parsing of the real men's VB fixture, last-scorer tracker sequence (kill → correction → new set), formula engine incl. failure cases, logo auto-match, NDI struct layout, and the season PDF parser/lookup (skipped without `pdfplumber`). Sets `STATGFX_HOME` to a temp dir before importing, so it never touches `~/StatGraphics`.
+
+## Run the app headless against a simulated feed
+```bash
+export STATGFX_HOME=$(mktemp -d) STATGFX_PORT=8899 STATGFX_NOBROWSER=1
+# project.json in $STATGFX_HOME with "feed_url": "file:///abs/path/feed.xml", "running": false, and assets/ containing the background
+python3 stat_graphics.py &
+curl -s localhost:8899/api/status | python3 -m json.tool | head
+```
+Edit the XML file (e.g. bump `<attack k="2"…>` and `hpoints`) and POST `/api/refresh` (or wait for the interval) to simulate scoring. `running:false` pauses polling (use "Update now"/`/api/refresh`).
+
+## UI tests with Playwright (Chromium is pre-installed in the Claude sandbox; locally `pip install playwright && playwright install chromium`)
+Pattern used during development: open `http://127.0.0.1:PORT`, call into page globals (`cur()`, `ids()`, `boxes`, `scale()`) with `page.evaluate`, drive real mouse events (`page.mouse.move/down/up`) for drag, marquee, grips. Checks done: click/shift-click/marquee selection, empty-click deselect, snap guides appear while dragging, resize via SE grip for one item and a group, align + center buttons, Math (formula) inspector (`#i_formula` note text), header logo dropdown → preview pixel color, season source dropdown (21 options) and info text, `+ Logo`. Use **short text stats** so boxes stay on canvas.
+
+## JS syntax check
+```bash
+python3 - <<'EOF'
+import re
+s=open("stat_graphics.py").read()
+js=re.search(r"<script>(.*)</script>",re.search(r'PAGE = r"""(.*?)"""',s,re.S).group(1),re.S).group(1)
+open("/tmp/ui.js","w").write(js)
+EOF
+node --check /tmp/ui.js
+```
+
+## NDI without the SDK
+`tests/fakendi/fake.c` mimics the NDI C API and logs frames (size, FourCC `RGBA`, stride, first pixel).
+```bash
+gcc -shared -fPIC -o tests/fakendi/libndi.so tests/fakendi/fake.c        # Linux; on macOS: -dynamiclib -o libndi.dylib
+FAKE_LOG=/tmp/ndi.log NDI_LIB=$PWD/tests/fakendi/libndi.so python3 stat_graphics.py
+```
+Turn NDI on for a graphic and check the log: `create 'Stat Graphics - <name>'`, then periodic `frame … 1280x300 fourcc=41424752 …`; switching it off logs `destroy`.
+
+## Real-world verification checklist (not yet done by a human)
+1. NDI Tools installed → a graphic with NDI on appears in ProVideoPlayer's NDI sources; transparency looks right (watch for dark/fringed edges = alpha premultiplication issue); no stutter in other NDI inputs.
+2. Live men's VB game: refresh 5 s; status bar shows "Last point: …" after the first kill/ace/block; double block credits one player; set change blanks it.
+3. Opponent logo dropdown flips logos on all graphics; Auto finds the file for a real opponent id.
+4. Season PDF upload on the Mac (`pip install pdfplumber`), then a graphic with `PS:` stats for a real roster; try an **opponent** PDF and a **basketball/soccer** season PDF (parser unverified there).
+5. Long soak: leave running a full match; confirm CPU/memory flat and PNGs only rewritten on change.

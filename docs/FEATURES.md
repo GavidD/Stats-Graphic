@@ -1,0 +1,61 @@
+# Features & spec grammar
+
+## Stat strings (`item.stat`)
+`<source>:<key>`
+
+| Source | Meaning | Keys come from |
+|---|---|---|
+| `G:` | Game | `catalog.game` — CLOCK, PERIOD, PERIOD_NUM, TITLE, DATE, TIME, LOCATION, ATTEND, STATUS, SERVING_TEAM, LAST_SCORE_PTS, LAST_SCORE_TYPE, **SEASON_ASOF, SEASON_RECORD** (only when our season PDF is loaded) |
+| `U:` / `O:` | Our team / Opponent (resolved per game via `our_team` keywords) | `catalog.team` — NAME, SCORE, POINTS (VB), SERVING, RECORD, + every discovered team stat |
+| `H:` / `V:` | Home / Visitor | same |
+| `PL:` | The chosen player (item `player`, else graphic `player`) | NAME, FIRST, LAST, INITIAL_LAST, NUMBER, every player stat, **`TOP1..TOP8`**, `TOPn_VAL`, `TOPn_NAME` |
+| `PS:` | Season stat of the chosen player from an uploaded PDF | column keys of the PDF (e.g. `attack.k`, `attack.pct`, `serve.sa`, `pts`) |
+| `CALC` | Math formula in `item.formula` | see below |
+| `CUSTOM` | Literal text in `item.text` | — |
+
+Missing values render as empty text (or a placeholder in the editor). `prefix`/`suffix`/`case` (`upper|lower|title`) wrap any of them.
+
+## Player specs (`item.player` or `graphic.player`)
+- `U:13` / `O:7` — jersey number on our team / the opponent (also `H:`/`V:`).
+- `U:@tp`, `O:@attack.k` — the team's **leader** in that stat (highest > 0).
+- `A:@last` — last player to score (either team); `U:@last`, `O:@last` — last scorer for that team. Blank until someone has scored.
+- Empty = inherit the graphic's player. "Make a card for every player…" duplicates a graphic per roster player with `U:<num>`.
+
+## Top / important stats (`PL:TOPn`)
+`top_stats()` ranks a player's *important* stats (`IMPORTANT` list per sport, zeros skipped). Volleyball also ranks **hitting %** (`RATIOS`): never shown below .250 or under 5 attempts; ≥ .600 ranks #1; in between it's placed relative to the player's best count. Labels pluralize/singularize ("1 Ace", "3 Aces").
+
+## Math formulas (`CALC`)
+Grammar: numbers, stat refs (`U:tp`, `O:attack.k`, `G:…`, `PL:…`, `PS:…`), `+ - * / ( )`, unary `-`, `min() max() abs() round(x[,n])`. No `eval`. Refs are validated against the feed (typos → `-` and a note in the editor). Case-insensitive key fallback. Empty/zero values count as 0; text values are an error.
+Item fields: `formula`, `decimals` (`""`=auto, `0..3`), `calc_fmt` (`""` | `percent` = ×100 + `%`), `lead0` (drop leading 0 → `.333`).
+Results: divide-by-zero → `-`; any other error → `-`; "no player yet" → blank. The editor shows "Result right now: …" or the error under the box.
+Examples: `U:attack.k / U:attack.ta` · `(PL:attack.k - PL:attack.e) / PL:attack.ta` · `U:tp / (U:fga + 0.44*U:fta - U:oreb + U:to)` (points per possession; only if the feed has those keys) · `PL:attack.k + PS:attack.k` (match + season).
+
+## Items
+Common: `id, kind ("text"|"photo"), x, y`, shadow: `shadow, sh_color, sh_opacity, sh_x, sh_y, sh_blur, sh_spread`.
+- **Text**: `stat, text, prefix, suffix, case, player, font, size (default 300), color, align, stroke, stroke_color, formula, decimals, calc_fmt, lead0`.
+- **Photo** (`kind:"photo"`): `photo_src` = `player` (headshot) | `opp_logo` | `our_logo`; `player, w, h, fit (cover|contain), focus (0–100 vertical), shape (rect|rounded|circle), radius, border, border_color, opacity`. "+ Logo" creates `opp_logo`, contain, rect.
+
+## Graphics, folders, output
+`graphic = {name, background (file in assets/), folder, player, ndi, items[]}`. Folders are organizational **and** become output subfolders. Output file = `<output_dir>/<folder>/<slug(name)>.png` (duplicates get `_<index>`). Drag graphics onto folders; duplicate / delete / new.
+
+## Headshots
+`<headshots>/<TEAMID>/13.png` (any team); our own team also `<headshots>/13.png`; optional `default.png`. Number matching tolerates leading zeros. Missing photo → placeholder in the editor, nothing drawn on export.
+
+## Logos
+`<logos>/` folder (default `~/StatGraphics/logos`). Header dropdown **Opponent logo** (+ settings dropdown **Our team logo**) = `project.opp_logo` / `our_logo`: `"auto"` | `"none"` | filename. **Auto** matches by team id or name (exact → name contains → id contains, e.g. `BDN.png`, `brandon.png`, `BDN_logo.png`). Changing it re-renders every graphic that has an `opp_logo` photo.
+
+## Season stats (PDF)
+Settings → "Season stats (PDF)": pick Our team/Opponent, upload a SIDEARM "Overall Statistics" PDF. Parsed with `pdfplumber` by word positions (see FEED-FORMATS.md). Stored in `~/StatGraphics/season.json` (+ original in `season/U.pdf|O.pdf`). Match by jersey number; duplicate numbers resolved by name. `Remove` clears a slot. Keys mirror live-feed keys where the PDF has group headings (`attack.k`, `serve.sa`).
+
+## Last scorer
+- Basketball: last scoring `<play>`; Women's VB: parse sentences (`VB_KILL`, `VB_BLOCK`) incl. aces/blocks; **Men's VB: counter-diff tracker** (`SCORE_KEYS`). Status bar shows "Last point: #8 Name (Kill)" or "waiting for the first point after start (watching N players)".
+- Tracker rules: first look = baseline; credit the player whose `attack.k`/`serve.sa`/`block.bs`/`block.ba` rose, preferring the team whose points rose; largest increase wins; ties → first in roster order (double blocks credit one player); counts going **down** (scorekeeper correction) never blank the card; opponent-error points keep the previous scorer; a new set (`PERIOD_NUM` change) or the team score going backwards resets to blank. Use Refresh ≈ 5 s for volleyball.
+
+## NDI
+Per-graphic switch (`g.ndi`): **NDI pill** on each list row + checkbox in the left panel. Source name `"Stat Graphics - <folder / >name"` (`project.ndi_prefix` can override the prefix; no UI). Requires NDI Tools/Runtime on the machine; error text is shown in the panel.
+
+## Editor
+Snap to canvas center/edges and other items (pink guides; Alt = off) · shift/ctrl/cmd-click and marquee multi-select · Ctrl/Cmd+A, Esc, arrows (Shift ×10), Delete · group resize grips · align (L/C/R/T/M/B) and center-on-graphic buttons · duplicate/delete · fonts (add .ttf/.otf) · drop background anywhere on the window.
+
+## Durability
+`save_project`: temp file → fsync (F_FULLFSYNC on macOS) → keep `.bak` → atomic replace. Load falls back to `.bak`; unreadable files are copied to `.corrupt-<ts>`. SIGTERM/SIGHUP/Ctrl-C save before exit; browser `pagehide` beacons unsaved edits. Last good feed is stored in `last_feed.json` so menus work right after restart.

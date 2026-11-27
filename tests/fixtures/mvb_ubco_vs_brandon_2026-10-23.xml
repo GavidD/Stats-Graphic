@@ -1,0 +1,314 @@
+<vbgame source="Volleyball LiveStats In-Arena Tool" toolVersion="2.9.0" version="1.1.3" generated="Oct 23, 2026">
+<venue gameid="148" visid="BDN" visname="Brandon University" homeid="BCO" homename="University of British Columbia Okanagan" date="10/23/2026" location="" arena="UBCO" start="12:00 PM" attend="0" schednote="" leaguegame="Y" neutralgame="N" nitegame="N" postseason="N" gameset="1">
+<notes/>
+</venue>
+<status complete="N" vscore="0" hscore="0" game="1" serving="V" vpoints="14" hpoints="15" vchallengesremaining="0" hchallengesremaining="0"/>
+<team vh="V" code="CA004" id="BDN" name="Brandon University" record="0-0,0-0">
+<linescore line="14" score="0">
+<linegame game="1" points="14"/>
+</linescore>
+<attackbygame>
+<attackgame game="1" k="3" e="3" ta="14" pct=".000"/>
+</attackbygame>
+<totals>
+<attack k="3" e="3" ta="14" pct=".000"/>
+<set a="3" e="0" ta="15"/>
+<serve sa="2" se="5" ta="15"/>
+<defense dig="5" re="0" ta="10"/>
+<block bs="0" ba="2" be="1" tb="1.0"/>
+<misc bhe="0" pts="6.0"/>
+</totals>
+<player uni="1" code="1" name="Baraniuk, Ethan" checkname="BARANIUK, ETHAN" oncourt="Y" gp="1" ms="1" playerId="edqrnv1xshp7cxee">
+<attack k="1" e="1" ta="4" pct=".000"/>
+<set a="0" e="0" ta="1"/>
+<serve sa="0" se="1" ta="4"/>
+<defense dig="0" re="0" ta="2"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="1.0"/>
+</player>
+<player uni="2" code="2" name="Torz, Keon" checkname="TORZ, KEON" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="3" code="3" name="Droppert, John" checkname="DROPPERT, JOHN" gp="0"/>
+<player uni="4" code="4" name="Beaudin, Gabriel" checkname="BEAUDIN, GABRIEL" gp="0"/>
+<player uni="5" code="5" name="Schroder, Luke" checkname="SCHRODER, LUKE" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="6" code="6" name="Lefevbre, Matt" checkname="LEFEVBRE, MATT" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="7" code="7" name="McAuley, Jobe" checkname="MCAULEY, JOBE" gp="0"/>
+<player uni="8" code="8" name="Fisher, Kale" checkname="FISHER, KALE" oncourt="Y" gp="1" ms="1" playerId="n9mxugtaon0ej8vu">
+<attack k="0" e="0" ta="1" pct=".000"/>
+<set a="2" e="0" ta="8"/>
+<serve sa="0" se="1" ta="2"/>
+<defense dig="1" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="9" code="9" name="Brunet, Riley" checkname="BRUNET, RILEY" oncourt="Y" gp="1" ms="1" playerId="x6iqvn0laqf9mjka">
+<attack k="0" e="1" ta="1" pct="-1.000"/>
+<set a="0" e="0" ta="2"/>
+<serve sa="1" se="0" ta="3"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="1" tb="0"/>
+<misc bhe="0" pts="1.0"/>
+</player>
+<player uni="10" code="10" name="Siebenga, Matthew" checkname="SIEBENGA, MATTHEW" oncourt="Y" gp="1" ms="1" playerId="mrb8kwv0p0149867">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="1" ta="1"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="1" be="0" tb="1"/>
+<misc bhe="0" pts="0.5"/>
+</player>
+<player uni="11" code="11" name="Kindle, Liam" checkname="KINDLE, LIAM" oncourt="Y" gp="1" ms="1" playerId="tbokidks9sb4723o">
+<attack k="1" e="1" ta="5" pct=".000"/>
+<set a="0" e="0" ta="2"/>
+<serve sa="0" se="1" ta="3"/>
+<defense dig="1" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="1.0"/>
+</player>
+<player uni="12" code="12" name="Chen, Samuel" checkname="CHEN, SAMUEL" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="13" code="13" name="Lange, Mason" checkname="LANGE, MASON" oncourt="Y" gp="1" ms="1" playerId="d62z04rc2drmqcqc">
+<attack k="1" e="0" ta="3" pct=".333"/>
+<set a="0" e="0" ta="1"/>
+<serve sa="1" se="1" ta="2"/>
+<defense dig="2" re="0" ta="4"/>
+<block bs="0" ba="1" be="0" tb="1"/>
+<misc bhe="0" pts="2.5"/>
+</player>
+<player uni="14" code="14" name="Enns, Alfredo" checkname="ENNS, ALFREDO" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="15" code="15" name="Quennelle, Shae" checkname="QUENNELLE, SHAE" gp="0"/>
+<player uni="16" code="16" name="Hargreaves, Ryden" checkname="HARGREAVES, RYDEN" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="19" code="19" name="Thomas, Kingston" checkname="THOMAS, KINGSTON" libero="Y" gp="1" playerId="5juat7vvoz4fhjnj">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="20" code="20" name="Bevan, Cooper" checkname="BEVAN, COOPER" libero="Y" gp="1" playerId="xgiigo04ht2fsk9n">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="1" e="0" ta="1"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="1" re="0" ta="4"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="TM" code="TM" name="TEAM" checkname="TEAM" gp="1">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+</team>
+<team vh="H" code="CA100" id="BCO" name="University of British Columbia Okanagan" record="0-0,0-0">
+<linescore line="15" score="0">
+<linegame game="1" points="15"/>
+</linescore>
+<attackbygame>
+<attackgame game="1" k="7" e="1" ta="21" pct=".286"/>
+</attackbygame>
+<totals>
+<attack k="7" e="1" ta="21" pct=".286"/>
+<set a="6" e="1" ta="22"/>
+<serve sa="0" se="5" ta="15"/>
+<defense dig="8" re="2" ta="9"/>
+<block bs="0" ba="2" be="1" tb="1.0"/>
+<misc bhe="2" pts="8.0"/>
+</totals>
+<player uni="1" code="1" name="Ma, Curtis" checkname="MA, CURTIS" gp="0"/>
+<player uni="2" code="2" name="Attwell, Jonathan" checkname="ATTWELL, JONATHAN" gp="0"/>
+<player uni="3" code="3" name="Jablonski, Sam" checkname="JABLONSKI, SAM" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="4" code="4" name="Storozhuk, Maxim" checkname="STOROZHUK, MAXIM" libero="Y" gp="1" playerId="agdy7vhzbch195r4">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="5" code="5" name="Sodaro, Dominic" checkname="SODARO, DOMINIC" oncourt="Y" gp="1" ms="1" playerId="s0soi57j2qp373p7">
+<attack k="1" e="0" ta="1" pct="1.000"/>
+<set a="6" e="0" ta="18"/>
+<serve sa="0" se="0" ta="3"/>
+<defense dig="1" re="0" ta="0"/>
+<block bs="0" ba="1" be="0" tb="1"/>
+<misc bhe="0" pts="1.5"/>
+</player>
+<player uni="6" code="6" name="Palanca, Aidan" checkname="PALANCA, AIDAN" gp="0"/>
+<player uni="7" code="7" name="Labun, Peter" checkname="LABUN, PETER" gp="0"/>
+<player uni="8" code="8" name="Manuel, Seba" checkname="MANUEL, SEBA" oncourt="Y" gp="1" ms="1" playerId="if2gvi30gtajpqxz">
+<attack k="2" e="0" ta="6" pct=".333"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="2" ta="3"/>
+<defense dig="1" re="1" ta="4"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="2.0"/>
+</player>
+<player uni="9" code="9" name="O'Brien, Rory" checkname="O'BRIEN, RORY" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="10" code="10" name="Taylor, Jack" checkname="TAYLOR, JACK" oncourt="Y" gp="1" ms="1" playerId="evdqi04f191g40pa">
+<attack k="2" e="1" ta="7" pct=".143"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="1" ta="1"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="1" tb="0"/>
+<misc bhe="1" pts="2.0"/>
+</player>
+<player uni="11" code="11" name="Feilberg, Mika" checkname="FEILBERG, MIKA" gp="0"/>
+<player uni="12" code="12" name="Kleiner, Jonas" checkname="KLEINER, JONAS" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="13" code="13" name="Westrate, Thys" checkname="WESTRATE, THYS" oncourt="Y" gp="1" ms="1" playerId="bn30vv2ahvse3zqq">
+<attack k="1" e="0" ta="2" pct=".500"/>
+<set a="0" e="0" ta="1"/>
+<serve sa="0" se="0" ta="1"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="1" be="0" tb="1"/>
+<misc bhe="1" pts="1.5"/>
+</player>
+<player uni="14" code="14" name="Woelders, Lucas" checkname="WOELDERS, LUCAS" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="15" code="15" name="Hartley, Kieran" checkname="HARTLEY, KIERAN" gp="0"/>
+<player uni="16" code="16" name="South, Ashton " checkname="SOUTH, ASHTON " oncourt="Y" gp="1" ms="1" playerId="9uo19xl52n1louxi">
+<attack k="0" e="0" ta="1" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="1" ta="6"/>
+<defense dig="1" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="17" code="17" name="Helfrick, James" checkname="HELFRICK, JAMES" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="18" code="18" name="van Driel, Xander" checkname="VAN DRIEL, XANDER" oncourt="Y" gp="1" ms="1" playerId="z27ub2xd5kttbx7e">
+<attack k="1" e="0" ta="4" pct=".250"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="1" ta="1"/>
+<defense dig="1" re="0" ta="1"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="1.0"/>
+</player>
+<player uni="19" code="19" name="Liebertz, Matteo" checkname="LIEBERTZ, MATTEO" gp="0"/>
+<player uni="20" code="20" name="Kim, Johan" checkname="KIM, JOHAN" gp="0"/>
+<player uni="21" code="21" name="Hansen, Erik" checkname="HANSEN, ERIK" gp="0">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="23" code="23" name="Tse, James" checkname="TSE, JAMES" libero="Y" gp="1" playerId="kwjpi8y0dhuq73e5">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="1" ta="3"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="4" re="1" ta="4"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+<player uni="24" code="24" name="Parsons, Isaac" checkname="PARSONS, ISAAC" gp="0"/>
+<player uni="25" code="25" name="McRae, Duncan" checkname="MCRAE, DUNCAN" gp="0"/>
+<player uni="TM" code="TM" name="TEAM" checkname="TEAM" gp="1">
+<attack k="0" e="0" ta="0" pct=".000"/>
+<set a="0" e="0" ta="0"/>
+<serve sa="0" se="0" ta="0"/>
+<defense dig="0" re="0" ta="0"/>
+<block bs="0" ba="0" be="0" tb="0"/>
+<misc bhe="0" pts="0.0"/>
+</player>
+</team>
+<plays format="summary"/>
+<analysis/>
+<breakdowns vh="V" pts="14" kill="3" ace="2" block="1" eatk="0" esvc="5" ebhe="3">
+<breakdown game="1" pts="14" kill="3" ace="2" block="1" eatk="0" esvc="5" ebhe="3"/>
+</breakdowns>
+<breakdowns vh="H" pts="15" kill="7" ace="0" block="1" eatk="2" esvc="5" ebhe="0">
+<breakdown game="1" pts="15" kill="7" ace="0" block="1" eatk="2" esvc="5" ebhe="0"/>
+</breakdowns>
+<oncourtlist>
+<oncourt vh="V" tm="BDN" uni="1" name="Baraniuk, Ethan"/>
+<oncourt vh="V" tm="BDN" uni="8" name="Fisher, Kale"/>
+<oncourt vh="V" tm="BDN" uni="9" name="Brunet, Riley"/>
+<oncourt vh="V" tm="BDN" uni="10" name="Siebenga, Matthew"/>
+<oncourt vh="V" tm="BDN" uni="11" name="Kindle, Liam"/>
+<oncourt vh="V" tm="BDN" uni="13" name="Lange, Mason"/>
+<oncourt vh="H" tm="BCO" uni="5" name="Sodaro, Dominic"/>
+<oncourt vh="H" tm="BCO" uni="8" name="Manuel, Seba"/>
+<oncourt vh="H" tm="BCO" uni="10" name="Taylor, Jack"/>
+<oncourt vh="H" tm="BCO" uni="13" name="Westrate, Thys"/>
+<oncourt vh="H" tm="BCO" uni="16" name="South, Ashton "/>
+<oncourt vh="H" tm="BCO" uni="18" name="van Driel, Xander"/>
+</oncourtlist>
+</vbgame>

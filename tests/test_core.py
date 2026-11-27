@@ -1,0 +1,139 @@
+"""Core regression tests. Run from the repo root:   python3 -m unittest discover -s tests -v
+(No network needed: the feed is a saved copy of the real UBCO men's volleyball feed.)
+Season-PDF tests are skipped automatically if pdfplumber isn't installed."""
+import ctypes, importlib.util, os, sys, tempfile, unittest
+import xml.etree.ElementTree as ET
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIX = os.path.join(ROOT, "tests", "fixtures")
+os.environ["STATGFX_HOME"] = tempfile.mkdtemp(prefix="statgfx-test-")      # never touch ~/StatGraphics
+spec = importlib.util.spec_from_file_location("sg", os.path.join(ROOT, "stat_graphics.py"))
+sg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sg)
+
+OUR = "ubco, bco, okanagan"
+FEED_XML = open(os.path.join(FIX, "mvb_ubco_vs_brandon_2026-10-23.xml")).read()
+PDF = os.path.join(FIX, "2026_Season_Stats_ubco_mvb.pdf")
+
+
+def feed(xml=FEED_XML):
+    return sg.build_feed(ET.fromstring(xml), OUR)
+
+
+def calc(f, formula, player="U:8", **kw):
+    it = dict(stat="CALC", formula=formula, player=player, **kw)
+    return sg.calc_text(it, {"player": ""}, f)[0]
+
+
+class FeedParsing(unittest.TestCase):
+    def test_teams_and_players(self):
+        f = feed()
+        self.assertEqual(f["sport"], "vbgame")
+        self.assertEqual(f["teams"]["H"]["ID"], "BCO")
+        self.assertEqual(f["teams"]["V"]["ID"], "BDN")
+        self.assertEqual(f["u"], "H")                         # "our team" matched by id/name keywords
+        self.assertNotIn("TM", [p["num"] for p in f["players"]["H"]])    # the TEAM pseudo-player is skipped
+        self.assertEqual(sg.get_player(f, "U:8")["id"]["LAST"], "Manuel")   # "Last, First" is split correctly
+
+    def test_stat_values(self):
+        f = feed()
+        self.assertEqual(sg.value_for(f, "U:attack.k", ""), "7")
+        self.assertEqual(sg.value_for(f, "O:POINTS", ""), "14")
+
+
+class LastScorerTracking(unittest.TestCase):
+    """The men's feed has an EMPTY <plays>, so the scorer is found by watching counters change."""
+    def setUp(self):
+        self.e = sg.Engine.__new__(sg.Engine)
+        self.e.track, self.e.project = None, {}
+
+    def step(self, xml):
+        f = feed(xml)
+        self.e.track_scores(f)
+        return f
+
+    def test_sequence(self):
+        f = self.step(FEED_XML)
+        self.assertFalse(f["last_scorers"])                   # blank until the first point after start
+        kill = FEED_XML.replace('<attack k="2" e="0" ta="6" pct=".333"/>', '<attack k="3" e="0" ta="7" pct=".429"/>') \
+                       .replace('hpoints="15"', 'hpoints="16"')
+        f = self.step(kill)
+        self.assertEqual(f["last_scorers"]["A"], {"side": "H", "num": "8"})
+        self.assertEqual(f["game"]["LAST_SCORE_TYPE"], "Kill")
+        # scorekeeper moves the kill from #8 to #10 (a count goes DOWN, score unchanged) -> must keep #8, not blank
+        fix = kill.replace('<attack k="3" e="0" ta="7" pct=".429"/>', '<attack k="2" e="0" ta="6" pct=".333"/>') \
+                  .replace('<attack k="2" e="1" ta="7" pct=".143"/>', '<attack k="3" e="1" ta="7" pct=".143"/>')
+        f = self.step(fix)
+        self.assertEqual(f["last_scorers"]["A"]["num"], "8")
+        new_set = fix.replace('game="1" serving', 'game="2" serving')
+        f = self.step(new_set)
+        self.assertFalse(f["last_scorers"])                   # a new set starts blank
+
+
+class Formulas(unittest.TestCase):
+    def setUp(self):
+        self.f = feed()
+
+    def test_math(self):
+        self.assertEqual(calc(self.f, "U:attack.k / U:attack.ta", decimals="3", lead0=True), ".333")
+        self.assertEqual(calc(self.f, "U:attack.k / U:attack.ta", calc_fmt="percent", decimals="0"), "33%")
+        self.assertEqual(calc(self.f, "(U:attack.k + U:serve.sa) * 2 - 1", decimals="0"), "13")
+        self.assertEqual(calc(self.f, "max(U:attack.k, O:attack.k)", decimals="0"), "7")
+        self.assertEqual(calc(self.f, "-U:attack.k", decimals="0"), "-7")
+
+    def test_failures_are_safe(self):
+        self.assertEqual(calc(self.f, "U:attack.k / 0"), "-")                 # divide by zero -> "-"
+        self.assertEqual(calc(self.f, "U:attack.k +"), "-")                   # syntax error -> "-"
+        self.assertEqual(calc(self.f, "U:nope"), "-")                         # unknown stat -> "-"
+        self.assertEqual(calc(self.f, "__import__('os')"), "-")               # no eval(): functions are whitelisted
+        self.assertEqual(calc(self.f, "PL:attack.k", player="A:@last"), "")   # no last scorer yet -> blank
+
+
+class Logos(unittest.TestCase):
+    def test_auto_match(self):
+        f = feed()
+        self.assertEqual(sg.auto_logo("opp_logo", f, ["BDN.png", "x.png"]), "BDN.png")                 # by team id
+        self.assertEqual(sg.auto_logo("opp_logo", f, ["brandon.png"]), "brandon.png")                    # by name
+        self.assertEqual(sg.auto_logo("our_logo", f, ["bco.png", "BDN.png"]), "bco.png")
+        self.assertIsNone(sg.auto_logo("opp_logo", f, ["calgary.png"]))
+
+
+class NDI(unittest.TestCase):
+    def test_struct_layout(self):                             # must match NDIlib_video_frame_v2_t (72 bytes on 64-bit)
+        self.assertEqual(ctypes.sizeof(sg._VideoFrame), 72)
+        self.assertEqual(ctypes.sizeof(sg._SendCreate), 24)
+        self.assertEqual(sg.NDI_FOURCC_RGBA, int.from_bytes(b"RGBA", "little"))
+
+
+@unittest.skipUnless(importlib.util.find_spec("pdfplumber"), "pdfplumber not installed")
+class SeasonPDF(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = sg.parse_season_pdf(PDF)
+
+    def test_parse(self):
+        s = self.s
+        self.assertEqual((s["asof"], s["record"]), ("Nov 13, 2026", "10-5"))
+        self.assertEqual(len(s["players"]), 14)
+        self.assertEqual(len(s["columns"]), 21)
+        self.assertEqual(s["columns"][1], ["attack.k", "Attack K"])
+        self.assertIn("pts", [k for k, _ in s["columns"]])                    # PTS belongs to no group
+        manuel = next(p for p in s["players"] if p["num"] == "8")
+        self.assertEqual((manuel["stats"]["attack.k"], manuel["stats"]["attack.pct"]), ("37", ".162"))
+        self.assertEqual(s["summary"]["total"]["attack.k"], "217")
+
+    def test_lookup_and_formula(self):
+        old = dict(sg.SEASON)
+        try:
+            sg.SEASON["U"] = self.s
+            f = feed()
+            self.assertEqual(sg.item_text(dict(stat="PS:attack.k", player="U:8"), {}, f), "37")
+            self.assertEqual(sg.item_text(dict(stat="PS:attack.k", player="U:99"), {}, f), "")     # not in the PDF
+            self.assertEqual(calc(f, "PS:attack.k / PS:attack.ta", decimals="3", lead0=True), ".374")
+            self.assertEqual(sg.item_text(dict(stat="PS:sp", player="U:9"), {}, f), "6")            # duplicate #9: name picks the row
+        finally:
+            sg.SEASON.update(old)
+
+
+if __name__ == "__main__":
+    unittest.main()
