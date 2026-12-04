@@ -1071,7 +1071,9 @@ def list_headshots(hs_dir):
         crops = _read_crops(os.path.join(d, "x.jpg"))
         files.sort(key=lambda f: (0, int(os.path.splitext(f)[0])) if os.path.splitext(f)[0].isdigit() else (1, f.lower()))
         out.append({"folder": sub, "files": [{"f": os.path.join(sub, f) if sub else f, "name": os.path.splitext(f)[0],
-                                              "crop": crops.get(f), "v": int(_mtime(os.path.join(d, f)))} for f in files]})
+                                              "crop": crops.get(f), "v": int(_mtime(os.path.join(d, f))),
+                                              "cut": f.lower().endswith(".png") and _cutout_ok(os.path.join(d, f))} for f in files],
+                    "with_bg": os.path.isdir(os.path.join(d, "_with_background"))})
     return out
 
 
@@ -1079,7 +1081,15 @@ def headshot_image(hs_dir, rel, size=0, original=False):
     """JPEG bytes of a headshot (optionally its original and/or shrunk to fit size x size)."""
     p = hs_file(hs_dir, rel)
     o = os.path.join(os.path.dirname(p), "_original", os.path.basename(p))
-    im = ImageOps.exif_transpose(Image.open(o if original and os.path.isfile(o) else p)).convert("RGB")
+    with Image.open(o if original and os.path.isfile(o) else p) as f:
+        im = ImageOps.exif_transpose(f)
+        im.load()
+    if im.mode in ("RGBA", "LA", "P"):                    # cut-outs: show on light grey, not black
+        im = im.convert("RGBA")
+        bg = Image.new("RGBA", im.size, (214, 218, 224, 255))
+        bg.alpha_composite(im)
+        im = bg
+    im = im.convert("RGB")
     if size:
         im.thumbnail((size, size), Image.LANCZOS)
     buf = io.BytesIO()
@@ -1107,7 +1117,9 @@ def crop_headshot(hs_dir, rel, box=None):
         os.makedirs(od, exist_ok=True)
         if not os.path.isfile(orig):
             shutil.copy2(p, orig)
-        im = ImageOps.exif_transpose(Image.open(orig))
+        with Image.open(orig) as f:
+            im = ImageOps.exif_transpose(f)
+            im.load()
         W, H = im.size
         im = im.crop((int(round(x * W)), int(round(y * H)), int(round((x + w) * W)), int(round((y + h) * H))))
         ext = os.path.splitext(p)[1].lower()
@@ -1123,6 +1135,187 @@ def crop_headshot(hs_dir, rel, box=None):
         with open(tmp, "w") as f:
             json.dump(crops, f)
         os.replace(tmp, _crops_file(p))
+
+
+# ======================================================================
+#  PHOTOSHOP BACKGROUND REMOVAL  (Mac only; one batch, run before a show)
+#  Photoshop is driven exactly like the old scripts that worked on the user's Mac: the JSX is passed to
+#  osascript as an argument and sent with `tell application id "com.adobe.Photoshop" to do javascript`.
+#  Never run during a live show: driving Photoshop once made the incoming NDI video stutter.
+# ======================================================================
+PS_BUNDLE_ID = "com.adobe.Photoshop"
+PS_JSX = r"""
+app.displayDialogs = DialogModes.NO;
+var FILES = %(files)s, PROGRESS = %(progress)s;
+function c(s) { return charIDToTypeID(s); }
+function s(t) { return stringIDToTypeID(t); }
+function hasMask() {
+  try { var r = new ActionReference(); r.putProperty(c("Prpr"), s("hasUserMask"));
+        r.putEnumerated(c("Lyr "), c("Ordn"), c("Trgt")); return executeActionGet(r).getBoolean(s("hasUserMask")); }
+  catch (e) { return false; }
+}
+function cutOut() {
+  try { executeAction(s("removeBackground"), undefined, DialogModes.NO); } catch (e) {}   // Properties > Remove Background
+  if (hasMask()) return "remove background";
+  var d = new ActionDescriptor(); d.putBoolean(s("sampleAllLayers"), false);
+  executeAction(s("autoCutout"), d, DialogModes.NO);                                    // Select > Subject
+  var m = new ActionDescriptor(); m.putClass(c("Nw  "), c("Chnl"));
+  var r = new ActionReference(); r.putEnumerated(c("Chnl"), c("Chnl"), c("Msk ")); m.putReference(c("At  "), r);
+  m.putEnumerated(c("Usng"), c("UsrM"), c("RvlS")); executeAction(c("Mk  "), m, DialogModes.NO);   // mask from selection
+  return "select subject";
+}
+function note(i, msg) { var f = new File(PROGRESS); f.encoding = "UTF-8"; f.open("a"); f.writeln(i + "\t" + msg); f.close(); }
+for (var i = 0; i < FILES.length; i++) {
+  var doc = null;
+  try {
+    doc = app.open(new File(FILES[i][0]));
+    if (doc.mode != DocumentMode.RGB) doc.changeMode(ChangeMode.RGB);
+    if (doc.activeLayer.isBackgroundLayer) doc.activeLayer.isBackgroundLayer = false;
+    var how = cutOut();
+    var o = new PNGSaveOptions(); o.compression = 6;
+    doc.saveAs(new File(FILES[i][1]), o, true, Extension.LOWERCASE);
+    note(i, "ok " + how);
+  } catch (e) { note(i, "error " + String(e).replace(/[\r\n\t]+/g, " ")); }
+  try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
+}
+"done";
+"""
+
+
+def _osascript():
+    return os.environ.get("STATGFX_OSASCRIPT") or "osascript"       # tests point this at a fake
+
+
+def _cutout_ok(path):
+    """A usable cut-out: has transparency, but isn't (almost) all transparent."""
+    try:
+        with Image.open(path) as im:
+            a = im.convert("RGBA").getchannel("A")
+    except Exception:
+        return False
+    hist = a.histogram()
+    n = sum(hist)
+    clear, solid = sum(hist[:16]) / n, sum(hist[240:]) / n
+    return 0.03 < clear < 0.97 and solid > 0.03
+
+
+def is_cutout(path):
+    return path.lower().endswith(".png") and _cutout_ok(path)
+
+
+def bg_candidates(folder):
+    """Photos in a team folder that still have their background."""
+    out = []
+    for f in sorted(os.listdir(folder)):
+        p = os.path.join(folder, f)
+        stem, ext = os.path.splitext(f)
+        if os.path.isfile(p) and ext.lower() in IMG_EXT and not f.startswith(".") and stem.lower() != "default" \
+                and not is_cutout(p):
+            out.append(f)
+    return out
+
+
+def photoshop_explain(err):
+    e = err or ""
+    if "-1743" in e or "Not authorized" in e or "not allowed" in e.lower():
+        return ("macOS blocked Stat Graphics from controlling Photoshop. Open System Settings > Privacy & Security > "
+                "Automation, find Terminal (or Python) and switch on Adobe Photoshop, then try again.")
+    if "-1728" in e or "Can't get application" in e or "-10814" in e or "Unable to find application" in e:
+        return "Photoshop isn't installed on this Mac (or isn't the normal Adobe Photoshop app)."
+    if "-1712" in e or "timed out" in e.lower():
+        return "Photoshop took too long to answer. Close any open Photoshop dialog and try again."
+    return "Photoshop error: " + e.strip()[:300]
+
+
+def photoshop_cutout(folder, names, progress=None):
+    """Run Photoshop's background removal on <folder>/<names>. Each result is checked, saved as <num>.png,
+    and the photo with its background goes to <folder>/_with_background/. Returns {"done": [...], "failed": [...]}"""
+    if sys.platform != "darwin" and not os.environ.get("STATGFX_OSASCRIPT"):
+        raise ValueError("Background removal uses Photoshop on your Mac, so it only works there.")
+    work = os.path.join(folder, "_bgwork")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    pairs = [[os.path.join(folder, n), os.path.join(work, os.path.splitext(n)[0] + ".png")] for n in names]
+    prog = os.path.join(work, "progress.txt")
+    open(prog, "w").close()
+    jsx = PS_JSX % {"files": json.dumps(pairs), "progress": json.dumps(prog)}
+    script = ('on run argv\n  set jsxCode to item 1 of argv\n'
+              '  tell application id "%s"\n    with timeout of 3600 seconds\n      do javascript jsxCode\n'
+              '    end timeout\n  end tell\nend run' % PS_BUNDLE_ID)
+    import shlex
+    proc = subprocess.Popen(shlex.split(_osascript()) + ["-e", script, jsx], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    limit, seen = time.time() + 120 + 40 * len(names), -1
+    while proc.poll() is None:
+        try:
+            with open(prog, encoding="utf-8", errors="replace") as f:
+                n = sum(1 for _ in f)
+        except OSError:
+            n = 0
+        if n != seen and progress:
+            progress(n, len(names))
+        seen = n
+        if time.time() > limit:
+            proc.kill()
+            break
+        time.sleep(0.5)
+    out, err = proc.communicate()
+    try:
+        with open(prog, encoding="utf-8", errors="replace") as f:
+            lines = dict(l.rstrip("\n").split("\t", 1) for l in f if "\t" in l)
+    except OSError:
+        lines = {}
+    if proc.returncode not in (0, None) and not lines:
+        shutil.rmtree(work, ignore_errors=True)
+        raise ValueError(photoshop_explain(err))
+    done, failed = [], []
+    keep = os.path.join(folder, "_with_background")
+    for i, (src, dst) in enumerate(pairs):
+        name = os.path.basename(src)
+        msg = lines.get(str(i), "no answer from Photoshop")
+        if not msg.startswith("ok") or not _cutout_ok(dst):
+            failed.append("%s (%s)" % (name, msg if not msg.startswith("ok") else "the result didn't look right, kept the original"))
+            continue
+        os.makedirs(keep, exist_ok=True)
+        stem = os.path.splitext(name)[0]
+        for f in os.listdir(folder):                                  # every file for this number moves aside
+            if os.path.splitext(f)[0] == stem and os.path.isfile(os.path.join(folder, f)):
+                shutil.move(os.path.join(folder, f), os.path.join(keep, f))
+        orig = os.path.join(folder, "_original", name)               # a crop's untouched original goes with it
+        if os.path.isfile(orig):
+            shutil.move(orig, os.path.join(keep, stem + ".uncropped" + os.path.splitext(name)[1]))
+            crops = _read_crops(os.path.join(folder, name))
+            if crops.pop(name, None) is not None:
+                with open(_crops_file(os.path.join(folder, name)), "w") as f:
+                    json.dump(crops, f)
+        os.replace(dst, os.path.join(folder, stem + ".png"))
+        done.append(stem)
+    shutil.rmtree(work, ignore_errors=True)
+    return {"done": done, "failed": failed}
+
+
+def restore_backgrounds(folder):
+    """Undo: put the photos with their background back (the cut-out PNGs are removed)."""
+    keep = os.path.join(folder, "_with_background")
+    if not os.path.isdir(keep):
+        return 0
+    n = 0
+    for f in os.listdir(keep):
+        if ".uncropped." in f:
+            continue
+        stem = os.path.splitext(f)[0]
+        cut = os.path.join(folder, stem + ".png")
+        if os.path.isfile(cut) and is_cutout(cut):
+            os.remove(cut)
+        shutil.move(os.path.join(keep, f), os.path.join(folder, f))
+        n += 1
+    for f in os.listdir(keep):                                       # uncropped originals: back to their own name
+        stem = f.split(".uncropped.")[0]
+        dst = os.path.join(folder, stem + os.path.splitext(f)[1])
+        if os.path.isfile(dst):
+            os.makedirs(os.path.join(folder, "_original"), exist_ok=True)
+            shutil.move(os.path.join(keep, f), os.path.join(folder, "_original", stem + os.path.splitext(f)[1]))
+    shutil.rmtree(keep, ignore_errors=True)
+    return n
 
 
 def value_for(feed, stat, spec):
@@ -1497,11 +1690,23 @@ def draw_text_item(img, it, g, feed):
     return box
 
 
-def find_photo(p, feed, hs_dir):
-    """<headshots>/<TEAMID>/13.png  first; our own team may also use <headshots>/13.png; default.png last."""
+def opp_photo_dir(feed, hs_dir, opp_dir=""):
+    """Folder the opponent's photos come from: the chosen folder (Settings), else <headshots>/<their team ID>."""
+    if opp_dir:
+        return opp_dir if os.path.isabs(opp_dir) else os.path.join(hs_dir, opp_dir)
+    side = "V" if feed["u"] == "H" else "H"
+    tid = re.sub(r"[^A-Za-z0-9_-]+", "_", feed["teams"].get(side, {}).get("ID", ""))
+    return os.path.join(hs_dir, tid) if tid else ""
+
+
+def find_photo(p, feed, hs_dir, opp_dir=""):
+    """<headshots>/<TEAMID>/13.png  first (opponent: the chosen opponent folder, if set);
+    our own team may also use <headshots>/13.png; default.png last."""
     num, side = p["num"], p["side"]
     tid = re.sub(r"[^A-Za-z0-9_-]+", "_", feed["teams"].get(side, {}).get("ID", ""))
     dirs = [os.path.join(hs_dir, tid)] if tid else []
+    if side != feed["u"] and opp_dir:
+        dirs = [opp_photo_dir(feed, hs_dir, opp_dir)]
     if side == feed["u"]:
         dirs.append(hs_dir)
     names = list(dict.fromkeys([num, num.lstrip("0") or "0", num.zfill(2)]))
@@ -1633,12 +1838,13 @@ def draw_photo_item(img, it, g, feed, hs_dir, preview, logos=None):
     else:
         spec = it.get("player") or g.get("player") or ""
         pl = get_player(feed, spec) if feed else None
-        path = find_photo(pl, feed, hs_dir) if pl else None
+        opp_dir = (logos or {}).get("opp_hs", "")
+        path = find_photo(pl, feed, hs_dir, opp_dir) if pl else None
         if path:
             note = "Photo: " + os.path.relpath(path, hs_dir)
         elif pl:
             tid = re.sub(r"[^A-Za-z0-9_-]+", "_", feed["teams"].get(pl["side"], {}).get("ID", ""))
-            where = hs_dir if pl["side"] == feed["u"] else os.path.join(hs_dir, tid)
+            where = hs_dir if pl["side"] == feed["u"] else opp_photo_dir(feed, hs_dir, opp_dir)
             note = "No photo found for #%s. Name it %s.png and put it in %s" % (pl["num"], pl["num"], where)
         else:
             note = "No player picked yet (or that player isn't in the feed)."
@@ -2009,6 +2215,7 @@ class Engine:
         self.pop_t = {}                          # "A"/"H"/"V" -> time of the last credited point (pop-ups)
         self.pop_force = {}                      # graphic index -> time of a "Test now"
         self.pop_wake, self.pop_live = None, []
+        self.job = None                          # background job shown in the UI (Photoshop background removal)
         self.ndi = NDIOut()
         load_season()
         self.want_fetch, self.dirty, self.next = True, True, 0
@@ -2048,6 +2255,53 @@ class Engine:
             if prev is not None and key and a and key[0] == prev[0] and key > prev:
                 now = time.time()
                 self.pop_t["A"] = self.pop_t[a["side"]] = now
+
+    def hs_folders(self):
+        hs = self.project.get("headshot_dir") or HEADSHOTS
+        try:
+            return sorted(d for d in os.listdir(hs) if os.path.isdir(os.path.join(hs, d)) and not d.startswith(("_", ".")))
+        except OSError:
+            return []
+
+    def ndi_live(self):
+        try:
+            return bool(self.ndi.live())
+        except Exception:
+            return False
+
+    def start_bg_job(self, folder, names=None):
+        """Photoshop background removal for <headshots>/<folder> in a thread; progress goes to status()["job"]."""
+        hs = self.project.get("headshot_dir") or HEADSHOTS
+        d = os.path.realpath(os.path.join(hs, folder or ""))
+        if not (d == os.path.realpath(hs) or d.startswith(os.path.realpath(hs) + os.sep)) or not os.path.isdir(d):
+            raise ValueError("No headshot folder called %s." % (folder or "(main)"))
+        todo = [n for n in bg_candidates(d) if names is None or os.path.splitext(n)[0] in names]
+        if not todo:
+            raise ValueError("Every photo in %s already has its background removed." % (folder or "the main folder"))
+        with self.lock:
+            if self.job and self.job.get("running"):
+                raise ValueError("Photoshop is already working on photos - wait for it to finish.")
+            self.job = {"kind": "bg", "running": True, "done": 0, "total": len(todo), "folder": folder,
+                        "msg": "Opening Photoshop...", "ok": [], "failed": [], "error": "", "id": time.time()}
+
+        def work():
+            def prog(n, total):
+                with self.lock:
+                    self.job.update(done=n, msg="Photoshop: removing backgrounds %d of %d..." % (min(n + 1, total), total))
+            try:
+                r = photoshop_cutout(d, todo, prog)
+                with self.lock:
+                    self.job.update(ok=r["done"], failed=r["failed"], done=len(todo),
+                                    msg="Backgrounds removed: %d of %d." % (len(r["done"]), len(todo)))
+            except Exception as e:
+                with self.lock:
+                    self.job.update(error=str(e), msg=str(e))
+            with self.lock:
+                self.job["running"] = False
+                self.sigs.clear()
+                self.dirty = True
+        threading.Thread(target=work, daemon=True).start()
+        return len(todo)
 
     def popup_test(self, i):
         with self.lock:
@@ -2112,7 +2366,8 @@ class Engine:
 
     def logo_cfg(self):
         p = self.project
-        return {"dir": p.get("logo_dir") or LOGOS, "opp_logo": p.get("opp_logo") or "auto", "our_logo": p.get("our_logo") or "auto"}
+        return {"dir": p.get("logo_dir") or LOGOS, "opp_logo": p.get("opp_logo") or "auto", "our_logo": p.get("our_logo") or "auto",
+                "opp_hs": p.get("opp_headshots") or ""}
 
     def render_all(self):
         with self.lock:
@@ -2159,7 +2414,7 @@ class Engine:
                         parts.append([path, _mtime(path) if path else 0, ps])
                         continue
                     pl = get_player(feed, it.get("player") or g.get("player") or "")
-                    path = find_photo(pl, feed, hs) if pl else None
+                    path = find_photo(pl, feed, hs, logos.get("opp_hs", "")) if pl else None
                     parts.append([path, _mtime(path) if path else 0, pl["num"] if pl else ""])
                 else:
                     parts.append(item_text(it, g, feed))
@@ -2264,7 +2519,8 @@ class Engine:
                     "error": self.fetch_error or self.render_error, "stale": self.stale and not self.last,
                     "summary": self.summary, "written": self.written,
                     "logos": self.logo_status(f), "season": self.season_status(),
-                    "lastscore": self.lastscore_text(), "popups": list(self.pop_live),
+                    "lastscore": self.lastscore_text(), "popups": list(self.pop_live), "job": self.job,
+                    "hs_folders": self.hs_folders(),
                     "ndi": {"live": self.ndi.live(), "error": self.ndi.error if any(g.get("ndi") for g in self.project["graphics"]) else ""},
                     "sport": f["sport"] if f else "", "catalog": f["catalog"] if f else DEFAULT_CATALOG,
                     "roster": roster, "names": names, "team_ids": ids, "web_sites": sites, "leaders": f["leaders"] if f else [], "values": values}
@@ -2383,8 +2639,38 @@ class Handler(BaseHTTPRequestHandler):
                 with ENGINE.lock:
                     ENGINE.sigs.clear()
                     ENGINE.dirty = True
-                res["ok"] = True
+                res["ok"], res["bg"] = True, ""
+                if q.get("bg", ["0"])[0] == "1" and res["saved"]:
+                    if ENGINE.ndi_live():
+                        res["bg"] = ("Backgrounds NOT removed: a graphic is being sent over NDI, and Photoshop can make "
+                                     "the video stutter. Run it from Crop photos when you're off air.")
+                    else:
+                        try:
+                            nums = [re.sub(r"[^0-9A-Za-z]", "", w.split()[0]) for w in res["saved"]]
+                            ENGINE.start_bg_job(tid, nums)
+                            res["bg"] = "started"
+                        except Exception as e:
+                            res["bg"] = str(e)
                 return self.send(200, res)
+            if u.path in ("/api/bg_remove", "/api/bg_restore"):
+                folder = q.get("folder", [""])[0]
+                try:
+                    if u.path == "/api/bg_restore":
+                        hs = ENGINE.project.get("headshot_dir") or HEADSHOTS
+                        d = os.path.realpath(os.path.join(hs, folder))
+                        if not (d == os.path.realpath(hs) or d.startswith(os.path.realpath(hs) + os.sep)):
+                            raise ValueError("Bad folder")
+                        n = restore_backgrounds(d)
+                        with ENGINE.lock:
+                            ENGINE.sigs.clear()
+                            ENGINE.dirty = True
+                        return self.send(200, {"ok": True, "restored": n})
+                    if ENGINE.ndi_live() and q.get("force", ["0"])[0] != "1":
+                        return self.send(200, {"ok": False, "ndi_live": True,
+                                               "error": "A graphic is being sent over NDI. Photoshop can make the video stutter."})
+                    return self.send(200, {"ok": True, "started": ENGINE.start_bg_job(folder)})
+                except Exception as e:
+                    return self.send(200, {"ok": False, "error": str(e)})
             if u.path == "/api/season_clear":
                 ENGINE.set_season("O" if q.get("side", ["U"])[0] == "O" else "U", None)
                 return self.send(200, {"ok": True})
@@ -2674,6 +2960,7 @@ details.sec>.body{padding:2px 12px 16px}
 #crGrid button img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:4px;background:#fff;display:block}
 #crGrid button span{font-size:var(--fs-xs);color:var(--tx-2)}
 #crGrid button.act{border-color:var(--acc-hi);box-shadow:0 0 0 1px var(--acc-hi)}
+#crGrid button .ct.cut{background:var(--acc-hi);color:#fff;top:auto;bottom:24px}
 #crGrid button .ct{position:absolute;top:6px;right:6px;font-size:9px;font-weight:700;padding:1px 4px;border-radius:3px;background:var(--ok);color:#05210f}
 .cred{display:flex;flex-direction:column;min-width:0;min-height:0}
 #crStage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--stagebg)}
@@ -2862,6 +3149,7 @@ details.sec>.body{padding:2px 12px 16px}
     <div class="f"><label for="w_url">Team roster or stats page</label><input id="w_url" class="mono" spellcheck="false" autocomplete="off" placeholder="https://gocascades.ca/sports/mens-volleyball/roster"><div class="hint" id="w_hint"></div></div>
     <div class="f"><label for="w_team">Headshot folder (team ID)</label><input id="w_team" class="mono" spellcheck="false" autocomplete="off"><div class="hint">Photos are saved as <b>headshots/ID/13.jpg</b> &ndash; the folder the app checks for this team. Players with no photo on the site are skipped.</div></div>
     <label class="check" for="w_replace"><input type="checkbox" id="w_replace">Replace photos I already have (old ones go to a _replaced folder)</label>
+    <label class="check" for="w_bg"><input type="checkbox" id="w_bg">Then remove the backgrounds in Photoshop (Mac &middot; before the show)</label>
     <div class="two"><button id="w_hs">Get headshots</button><button id="w_stats">Get season stats</button></div>
     <div id="w_result" class="hint" role="status"></div>
    </section>
@@ -2877,6 +3165,8 @@ details.sec>.body{padding:2px 12px 16px}
    </section>
    <section class="grp stack"><h2>Headshots</h2>
     <div class="f"><label for="s_hs">Headshot folder</label><input id="s_hs" class="mono" spellcheck="false"></div>
+    <div class="f"><label for="s_opphs">Opponent photos come from</label><select id="s_opphs"></select>
+     <div class="hint">Auto uses the folder named after the opponent's team ID. Pick a folder to use it for whoever the opponent is.</div></div>
     <div class="two"><button id="btnHs">Add headshots&hellip;</button><button id="btnHsOpen">Open folder</button></div>
     <button id="btnHsCrop" class="wide">Crop photos&hellip;</button>
     <input type="file" id="fileHs" accept="image/*" multiple hidden>
@@ -2893,6 +3183,8 @@ details.sec>.body{padding:2px 12px 16px}
 </main>
 <div id="cropper" role="dialog" aria-modal="true" aria-labelledby="cropT" hidden>
  <div class="crhead"><span id="cropT">Crop headshots</span><select id="crFolder" aria-label="Team folder"></select><span class="sp"></span>
+  <button id="crBg" title="Photoshop removes the background of every photo in this folder that still has one">Remove backgrounds (Photoshop)</button>
+  <button id="crBgUndo" title="Put the original photos (with background) back">Put backgrounds back</button>
   <span class="hint">Originals are kept, so you can always go back.</span><button id="crClose" class="icon ghost" aria-label="Close crop editor" title="Close (Esc)">&#10005;</button></div>
  <div class="crbody">
   <div id="crGrid" aria-label="Photos"></div>
@@ -3265,12 +3557,16 @@ function popInfo(){const g=cur();if(!g)return;show('popOpts',!!g.popup);if(!g.po
 function cState(){const g=cur();let t='';if(hidden.all)t='Hidden on air right now (an item has no value)';
  else if(g&&g.popup&&!((S.status&&S.status.popups)||[]).includes(gi))t='Pop-up: transparent on air until the next point';$('cstate').textContent=t;$('cstate').title=t}
 function renderGraphic(){const g=cur();$('gpop').checked=!!g.popup;$('gpopon').value=g.popup_on||'U';$('gpopsecs').value=g.popup_secs||5;popInfo();$('gndi').checked=!!cur().ndi;ndiInfo();$('gname').value=cur().name;renderFolderSel();fileLabel();buildPlayerSel($('gplayer'),'(none)',cur().player||'')}
+function buildOppHs(){const el=$('s_opphs');if(document.activeElement===el)return;const st=S.status||{},id=((st.team_ids||{}).O)||'',v=S.project.opp_headshots||'';
+ el.innerHTML='';opt(el,'','Auto'+(id?' - '+id+' folder':' - team ID folder'));(st.hs_folders||[]).forEach(f=>opt(el,f,f));
+ if(v&&![...el.options].some(o=>o.value===v))opt(el,v,v+' (folder missing)');el.value=v}
+$('s_opphs').onchange=e=>{if(e.target.value)S.project.opp_headshots=e.target.value;else delete S.project.opp_headshots;logoChanged();webFill(true)};
 function buildLogoSels(){
  const L=(S.status&&S.status.logos)||{files:[],auto_opp:'',auto_our:''},P=S.project;
  const fill=(el,val,auto,who)=>{const was=document.activeElement===el;if(was)return;el.innerHTML='';
   opt(el,'auto','Auto'+(auto?' - '+auto:' (no '+who+' match)'));opt(el,'none','(No logo)');L.files.forEach(f=>opt(el,f,f));
   if(val&&val!=='auto'&&val!=='none'&&![...el.options].some(o=>o.value===val))opt(el,val,val+' (file missing)');el.value=val||'auto'};
- fill($('h_opp'),P.opp_logo,L.auto_opp,'opponent');fill($('s_ourlogo'),P.our_logo,L.auto_our,'our team');
+ buildOppHs();fill($('h_opp'),P.opp_logo,L.auto_opp,'opponent');fill($('s_ourlogo'),P.our_logo,L.auto_our,'our team');
  $('h_opp').title=$('h_opp').selectedOptions[0]?$('h_opp').selectedOptions[0].textContent:'';
 }
 async function logoChanged(){save();await flush();preview()}
@@ -3305,17 +3601,19 @@ async function openCropper(rel){
 }
 function closeCropper(){$('cropper').hidden=true;$('btnHsCrop').focus()}
 function crFolder(rel){const f=CR.folders.find(x=>x.folder===$('crFolder').value);CR.files=f?f.files:[];const g=$('crGrid');g.innerHTML='';
+ $('crBg').disabled=!CR.files.some(x=>!x.cut);$('crBgUndo').disabled=!(f&&f.with_bg);
  if(!CR.files.length){const d=document.createElement('div');d.className='crempty';d.textContent='No headshots yet. Use Settings \u2192 From a team website \u2192 Get headshots, or Add headshots.';g.appendChild(d);CR.cur=null;crShow();return}
  CR.files.forEach(x=>{const b=document.createElement('button');b.dataset.f=x.f;b.setAttribute('aria-label','Photo '+x.name+(x.crop?' (cropped)':''));
   const im=document.createElement('img');im.alt='';im.loading='lazy';im.src='/api/headshot_img?size=200&f='+encodeURIComponent(x.f)+'&v='+x.v;
   const t=document.createElement('span');t.textContent=/^\d+$/.test(x.name)?'#'+x.name:x.name;b.append(im,t);
   if(x.crop){const c=document.createElement('span');c.className='ct';c.textContent='CROPPED';b.appendChild(c)}
+  if(x.cut){const c=document.createElement('span');c.className='ct cut';c.textContent='NO BG';b.appendChild(c)}
   b.onclick=()=>crPick(x.f);g.appendChild(b)});
  crPick(rel&&CR.files.some(x=>x.f===rel)?rel:CR.files[0].f)}
 function crPick(f){CR.cur=CR.files.find(x=>x.f===f)||null;[...$('crGrid').querySelectorAll('button')].forEach(b=>b.classList.toggle('act',b.dataset.f===f));
  CR.rect=CR.cur&&CR.cur.crop?CR.cur.crop.slice():[0,0,1,1];crShow()}
 function crShow(){const img=$('crImg');$('crWrap').style.display=CR.cur?'':'none';['crSave','crAll','crReset'].forEach(i=>$(i).disabled=!CR.cur);if(!CR.cur)return;
- $('crReset').disabled=!CR.cur.crop;img.onload=()=>{crFit();crDraw()};img.src='/api/headshot_img?orig=1&size=1600&f='+encodeURIComponent(CR.cur.f)+'&v='+CR.cur.v;
+ $('crReset').disabled=!CR.cur.crop;img.onload=()=>{crFit();if(CR.cur&&!CR.cur.crop)CR.rect=crAspect([0,0,1,1]);crDraw()};img.src='/api/headshot_img?orig=1&size=1600&f='+encodeURIComponent(CR.cur.f)+'&v='+CR.cur.v;
  $('crInfo').textContent=(CR.cur.crop?'This photo is cropped. ':'')+'Drag the box to move it, drag a corner to resize. The darker part is cut off.'}
 function crFit(){const img=$('crImg'),st=$('crStage');if(!img.naturalWidth)return;const k=Math.min((st.clientWidth-40)/img.naturalWidth,(st.clientHeight-40)/img.naturalHeight);
  img.style.width=Math.floor(img.naturalWidth*k)+'px';img.style.height=Math.floor(img.naturalHeight*k)+'px'}
@@ -3345,26 +3643,44 @@ $('crReset').onclick=()=>crPost([CR.cur.f],{reset:true},n=>'Photo '+CR.cur.name+
 $('crAll').onclick=async()=>{const fd=$('crFolder').value,n=CR.files.length;
  if(!await ask({anchor:$('crAll'),title:'Crop all '+n+' photos in '+(fd||'the main folder')+' the same way?',msg:'Uses the same box on every photo. Works best when the team\u2019s photos are all framed alike. Originals are kept.',ok:'Crop all '+n}))return;
  crPost(CR.files.map(x=>x.f),{box:CR.rect},k=>k+' photos cropped.')};
-$('crFolder').onchange=()=>crFolder();$('crClose').onclick=closeCropper;
+$('crFolder').onchange=()=>crFolder();
+async function crReload(){const keep=CR.cur&&CR.cur.f,fd=$('crFolder').value;try{const r=await (await fetch('/api/headshots')).json();CR.folders=r.folders||[];$('crFolder').value=fd;crFolder(keep)}catch(e){}}
+async function bgRemove(anchor,force){const fd=$('crFolder').value;
+ const j=await (await fetch('/api/bg_remove?folder='+encodeURIComponent(fd)+(force?'&force=1':''),{method:'POST'})).json();
+ if(j.ndi_live){if(await ask({anchor,title:'Run Photoshop while NDI is live?',msg:'A graphic is being sent over NDI right now. Photoshop working in the background has made the NDI video stutter before. Best to do this when you are off air.',ok:'Run anyway',danger:true}))bgRemove(anchor,true);return}
+ if(!j.ok){toast(j.error,'err');return}jobSeen=null;poll()}
+$('crBg').onclick=e=>bgRemove(e.currentTarget).catch(()=>toast('Cannot reach the app - is it still running?','err'));
+$('crBgUndo').onclick=async e=>{const fd=$('crFolder').value;
+ if(!await ask({anchor:e.currentTarget,title:'Put the backgrounds back in '+(fd||'the main folder')+'?',msg:'The cut-out PNGs are removed and the original photos come back.',ok:'Put them back'}))return;
+ const j=await (await fetch('/api/bg_restore?folder='+encodeURIComponent(fd),{method:'POST'})).json();
+ if(!j.ok){toast(j.error,'err');return}toast(j.restored+' photo'+(j.restored===1?'':'s')+' back to the original.');crReload();preview()};
+/* progress of the Photoshop job (status.job), shown as one updating message */
+let jobSeen=null;
+function jobUI(){const j=(S.status||{}).job;if(!j)return;const key=j.id+'|'+j.running+'|'+j.msg;if(key===jobSeen)return;const first=jobSeen===null&&!j.running;jobSeen=key;
+ dropToasts('job');if(j.running){toast(j.msg,'info',600000,'job');return}if(first)return;
+ if(j.error)toast(j.error,'err',20000);else toast(j.msg+(j.failed.length?' Not done: '+j.failed.join('; '):''),j.failed.length?'info':'ok',j.failed.length?20000:6000);
+ if(crOpen())crReload();preview()}$('crClose').onclick=closeCropper;
 $('btnHsCrop').onclick=()=>openCropper();
 $('cropThis').onclick=()=>{const n=$('note').textContent,m=/^Photo: (.+)$/.exec(n);if(!m){toast('No photo file is shown for this item right now.','info');return}openCropper(m[1])};
 
 /* ---------- from a team website (headshots + season stats) ---------- */
 const wEdited={U:false,O:false};
-function webFill(force){const sd=$('w_side').value,st=S.status||{},sug=((st.web_sites||{})[sd])||'',id=((st.team_ids||{})[sd])||'';
+function webFill(force){const sd=$('w_side').value,st=S.status||{},sug=((st.web_sites||{})[sd])||'',id=(sd==='O'&&S.project.opp_headshots)||((st.team_ids||{})[sd])||'';
  if(force||!wEdited[sd]){if(document.activeElement!==$('w_url'))$('w_url').value=sug;if(document.activeElement!==$('w_team'))$('w_team').value=id}
  $('w_hint').textContent=sug?'Suggested from the feed ('+((st.names||{})[sd]||'')+'). Check it opens the right team.':'Paste any page from the team\u2019s site: .../sports/<sport>/roster or .../stats';}
 $('w_side').onchange=()=>{webFill(true);$('w_result').textContent=''};
 $('w_url').oninput=()=>{wEdited[$('w_side').value]=true};$('w_team').oninput=()=>{wEdited[$('w_side').value]=true};
 async function webBusy(btn,label,fn){const was=btn.textContent;btn.disabled=true;btn.textContent=label;try{await fn()}catch(e){toast('Cannot reach the app - is it still running?','err')}finally{btn.disabled=false;btn.textContent=was}}
+try{$('w_bg').checked=!!store.get('wbg',false)}catch(e){}$('w_bg').onchange=e=>store.set('wbg',e.target.checked);
 $('w_hs').onclick=()=>webBusy($('w_hs'),'Downloading\u2026',async()=>{
- const q='side='+$('w_side').value+'&team='+encodeURIComponent($('w_team').value.trim())+'&replace='+($('w_replace').checked?1:0)+'&url='+encodeURIComponent($('w_url').value.trim());
+ const q='bg='+($('w_bg').checked?1:0)+'&side='+$('w_side').value+'&team='+encodeURIComponent($('w_team').value.trim())+'&replace='+($('w_replace').checked?1:0)+'&url='+encodeURIComponent($('w_url').value.trim());
  const j=await (await fetch('/api/web_headshots?'+q,{method:'POST'})).json(),R=$('w_result');R.innerHTML='';
  if(!j.ok){toast(j.error,'err');R.textContent=j.error;R.className='hint err';return}
  R.className='hint';const line=(t,list)=>{if(!list.length)return;const d=document.createElement('div');const b=document.createElement('b');b.textContent=t+' ('+list.length+'): ';d.append(b,list.join(', '));R.appendChild(d)};
  line('Saved',j.saved);line('Already had - kept',j.kept);line('No photo on the site',j.missing);line('Could not download',j.failed);
  const f=document.createElement('div');f.textContent='Folder: '+j.folder;R.appendChild(f);
- toast('Saved '+j.saved.length+' headshot'+(j.saved.length===1?'':'s')+(j.kept.length?' ('+j.kept.length+' already there, kept)':'')+'.',j.saved.length||j.kept.length?'ok':'err');preview()});
+ toast('Saved '+j.saved.length+' headshot'+(j.saved.length===1?'':'s')+(j.kept.length?' ('+j.kept.length+' already there, kept)':'')+'.',j.saved.length||j.kept.length?'ok':'err');preview();
+ if(j.bg==='started'){jobSeen=null;poll()}else if(j.bg){toast(j.bg,'info',15000);const d=document.createElement('div');d.textContent=j.bg;R.appendChild(d)}});
 $('w_stats').onclick=()=>webBusy($('w_stats'),'Reading\u2026',async()=>{
  const sd=$('w_side').value,j=await (await fetch('/api/web_season?side='+sd+'&url='+encodeURIComponent($('w_url').value.trim()),{method:'POST'})).json(),R=$('w_result');R.innerHTML='';
  if(!j.ok){toast(j.error,'err');R.textContent=j.error;R.className='hint err';return}
@@ -3493,11 +3809,11 @@ function renderStatus(){
 }
 async function poll(){
  try{S.status=await (await fetch('/api/status')).json();offline=false;
-  const sig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season,S.status.web_sites,S.status.team_ids]);
+  const sig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season,S.status.web_sites,S.status.team_ids,S.status.hs_folders]);
   if(sig!==lastSig){lastSig=sig;buildLogoSels();renderSeason();webFill();buildPlayerSel($('gplayer'),'(none)',cur().player||'');if(!dragging)fillInsp()}
   if(S.status.last!==lastFetch){lastFetch=S.status.last;if(!dragging)preview()}
   const ne=ndiErr(),pp=JSON.stringify(S.status.popups||[]);if(ne!==poll.ne||pp!==poll.pp){poll.ne=ne;poll.pp=pp;renderList();popInfo()}
-  liveVal();renderStatus();ndiInfo()}catch(e){offline=true;renderStatus()}
+  liveVal();renderStatus();ndiInfo();jobUI()}catch(e){offline=true;renderStatus()}
 }
 (async()=>{S=await (await fetch('/api/state')).json();lastSig=JSON.stringify([S.status.catalog,S.status.roster,S.status.leaders,S.status.names,S.status.logos,S.status.season,S.status.web_sites,S.status.team_ids]);lastFetch=S.status.last;poll.ne=ndiErr();poll.pp=JSON.stringify(S.status.popups||[]);buildAll();histInit();renderStatus();setInterval(poll,2000)})();
 </script></body></html>

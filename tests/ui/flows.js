@@ -160,7 +160,7 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  ok(await E(()=>!!$('ssInfo').querySelector('ul.chk')),'mistakes listed under the team');ok((await E(()=>$('ssInfo').textContent)).includes('from the web'),'season source says web');
  await shot('web_import');
  await p.fill('#w_url','https://example.com/nope');await p.click('#w_stats');ok(await toastHas("doesn't look like a team page"),'bad link explained');
- await p.click('#btnSetClose');site.close();
+ await p.click('#btnSetClose');
  // --- headshot cropping ---
  await E(()=>{gi=0;buildAll()});await wait(600);await E(()=>setSel(['p1']));await wait(400);
  ok(await E(()=>$('cropHint').style.display!=='none'),'crop hint shown for a headshot');
@@ -182,7 +182,20 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  ok(await E(()=>!!$('crGrid').querySelector('button.act .ct')),'thumbnail marked CROPPED');
  await p.click('#crReset');ok(await toastHas('back to the original'),'reset to original');
  await p.click('#crAll');await wait(200);await p.click('#popOk');ok(await toastHas('14 photos cropped'),'same crop for the whole team');
+ // --- Photoshop background removal (fake osascript/Photoshop in tests) ---
+ await p.click('#crBg');ok(await toastHas('Backgrounds removed: 14 of 14'),'Photoshop removed 14 backgrounds');await wait(1500);
+ ok((await E(()=>$('crGrid').querySelectorAll('.ct.cut').length))===14,'thumbnails marked NO BG');
+ ok(fs.existsSync(HOME+'/headshots/UFV/14.png')&&fs.existsSync(HOME+'/headshots/UFV/_with_background/14.jpg'),'14.png made, original kept');
+ await shot('nobg');
+ await p.click('#crBgUndo');await wait(200);await p.click('#popOk');ok(await toastHas('back to the original'),'backgrounds put back');
+ ok(fs.existsSync(HOME+'/headshots/UFV/14.jpg')&&!fs.existsSync(HOME+'/headshots/UFV/14.png'),'original photo restored');
  await p.keyboard.press('Escape');await wait(200);ok(await E(()=>$('cropper').hidden),'Esc closes the crop editor');
+ await wait(300);await p.check('#w_replace');await p.check('#w_bg');await p.fill('#w_url',SITE);await p.fill('#w_team','UFV');
+ await p.click('#w_hs');ok(await toastHas('Backgrounds removed: 14 of 14'),'automatic background removal after Get headshots');
+ await p.uncheck('#w_replace');await p.uncheck('#w_bg');site.close();
+ await wait(2500);await p.selectOption('#s_opphs','UFV');await wait(600);ok((await E(()=>S.project.opp_headshots))==='UFV','opponent photo folder chosen');
+ ok((await E(()=>$('w_team').value))==='UFV','web import saves to the chosen opponent folder');
+ await p.selectOption('#s_opphs','');await wait(600);ok((await E(()=>S.project.opp_headshots))===undefined,'Auto removes the setting');
  await p.click('#btnSetClose');
  // --- shortcuts + empty state ---
  await p.click('#btnKeys');await wait(200);ok((await E(()=>$('popB').querySelectorAll('kbd').length))>10,'shortcuts popover');await shot('shortcuts');await p.keyboard.press('Escape');

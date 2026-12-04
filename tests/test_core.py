@@ -1,7 +1,7 @@
 """Core regression tests. Run from the repo root:   python3 -m unittest discover -s tests -v
 (No network needed: the feed is a saved copy of the real UBCO men's volleyball feed.)
 Season-PDF tests are skipped automatically if pdfplumber isn't installed."""
-import ctypes, importlib.util, os, sys, tempfile, unittest
+import ctypes, importlib.util, json, os, sys, tempfile, unittest
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -327,6 +327,73 @@ class HeadshotCropping(unittest.TestCase):
         self.assertEqual(plain.tobytes(), same.tobytes())                          # defaults = old look
         z = sg.build_tile(src, *args, 200, 50)                                      # 2x, top: mostly the red face
         self.assertGreater(sum(1 for p in z.getdata() if p[0] > 200 and p[1] < 80), 5000)
+
+
+class PhotoshopBackgrounds(unittest.TestCase):
+    """Background removal plumbing, with a fake osascript/Photoshop (the real one only exists on the Mac)."""
+    def setUp(self):
+        os.environ["STATGFX_OSASCRIPT"] = "%s %s" % (sys.executable, os.path.join(ROOT, "tests", "fake_osascript.py"))
+        os.environ.pop("FAKE_PS", None)
+        self.d = os.path.join(tempfile.mkdtemp(prefix="statgfx-bg-"), "UFV")
+        os.makedirs(self.d)
+        for n in ("3", "14"):
+            im = sg.Image.new("RGB", (300, 400), (255, 255, 255))
+            sg.ImageDraw.Draw(im).ellipse((80, 60, 220, 380), fill=(20, 90, 40))   # the "player" on white
+            im.save(os.path.join(self.d, n + ".jpg"), quality=95)
+
+    def tearDown(self):
+        os.environ.pop("STATGFX_OSASCRIPT", None)
+        os.environ.pop("FAKE_PS", None)
+
+    def test_cutout_and_restore(self):
+        sg.crop_headshot(os.path.dirname(self.d), "UFV/14.jpg", [0, 0, 1, 0.9])      # cropped first
+        self.assertEqual(sorted(sg.bg_candidates(self.d)), ["14.jpg", "3.jpg"])
+        seen = []
+        r = sg.photoshop_cutout(self.d, sg.bg_candidates(self.d), lambda n, t: seen.append(n))
+        self.assertEqual((sorted(r["done"]), r["failed"]), (["14", "3"], []))
+        self.assertTrue(sg.is_cutout(os.path.join(self.d, "14.png")))
+        self.assertFalse(os.path.exists(os.path.join(self.d, "14.jpg")))               # .png is the photo now
+        self.assertTrue(os.path.isfile(os.path.join(self.d, "_with_background", "14.jpg")))
+        self.assertTrue(os.path.isfile(os.path.join(self.d, "_with_background", "14.uncropped.jpg")))
+        self.assertFalse(os.path.exists(os.path.join(self.d, "_bgwork")))
+        self.assertEqual(sg.bg_candidates(self.d), [])                                  # nothing left to do
+        self.assertEqual(sg.restore_backgrounds(self.d), 2)
+        self.assertEqual(sorted(f for f in os.listdir(self.d) if "." in f), ["14.jpg", "3.jpg"])
+        self.assertTrue(os.path.isfile(os.path.join(self.d, "_original", "14.jpg")))   # crop original back in place
+
+    def test_bad_result_keeps_original(self):
+        os.environ["FAKE_PS"] = "opaque"
+        r = sg.photoshop_cutout(self.d, ["3.jpg"])
+        self.assertEqual(r["done"], [])
+        self.assertIn("didn't look right", r["failed"][0])
+        self.assertTrue(os.path.isfile(os.path.join(self.d, "3.jpg")))
+
+    def test_permission_message(self):
+        os.environ["FAKE_PS"] = "auth"
+        with self.assertRaises(ValueError) as cm:
+            sg.photoshop_cutout(self.d, ["3.jpg"])
+        self.assertIn("Automation", str(cm.exception))
+        self.assertTrue(os.path.isfile(os.path.join(self.d, "3.jpg")))
+
+    def test_jsx_is_wellformed(self):
+        jsx = sg.PS_JSX % {"files": json.dumps([["/a b/1.jpg", "/w/1.png"]]), "progress": json.dumps("/w/p.txt")}
+        for needle in ("removeBackground", "autoCutout", "PNGSaveOptions", "DialogModes.NO", "DONOTSAVECHANGES"):
+            self.assertIn(needle, jsx)
+
+
+class OpponentPhotoFolder(unittest.TestCase):
+    def test_chosen_folder(self):
+        f = feed()                                                  # opponent = Brandon (BDN)
+        hs = tempfile.mkdtemp(prefix="statgfx-opp-")
+        for d in ("BDN", "Opposing Team"):
+            os.makedirs(os.path.join(hs, d))
+        sg.Image.new("RGB", (10, 10)).save(os.path.join(hs, "Opposing Team", "8.jpg"))
+        sg.Image.new("RGB", (10, 10)).save(os.path.join(hs, "8.jpg"))              # our #8 (Manuel)
+        opp, ours = sg.get_player(f, "O:8"), sg.get_player(f, "U:8")
+        self.assertIsNone(sg.find_photo(opp, f, hs))                               # auto: BDN folder is empty
+        self.assertTrue(sg.find_photo(opp, f, hs, "Opposing Team").endswith(os.path.join("Opposing Team", "8.jpg")))
+        self.assertEqual(sg.find_photo(ours, f, hs, "Opposing Team"), os.path.join(hs, "8.jpg"))   # our team unaffected
+        self.assertEqual(sg.opp_photo_dir(f, hs), os.path.join(hs, "BDN"))
 
 
 if __name__ == "__main__":

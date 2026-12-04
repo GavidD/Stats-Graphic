@@ -2,6 +2,7 @@
 
 | Decision | Why | Revisit if |
 |---|---|---|
+| Photoshop only as a one-off prep batch (background removal, 2026-12-04) | Its cut-outs are much better than anything in Pillow; it runs once before a show, never per refresh, and is skipped/asks while NDI is live. | if it ever causes stutter off-air too |
 | Drop Photoshop automation | Driving Photoshop (AppleScript/JSX `do javascript`) made the **incoming NDI video stutter on every update**. | never |
 | Pillow renderer, not a browser/canvas renderer | Tiny dependency, deterministic output, cheap: only changed graphics re-render; shadows computed on cropped regions. 50 graphics with a 60 s refresh is trivial. | need effects Pillow can't do (gradients/animation) |
 | Local web UI (stdlib `ThreadingHTTPServer`) | No GUI toolkit to install on macOS; drag/drop + live preview are easy; one file. | packaging as a real `.app` (PyInstaller/Tauri) |

@@ -22,6 +22,7 @@ Condensed timeline so a new session knows *why* things are the way they are.
 17. **Undo/redo, auto-hide when empty, scoring pop-up** (2026-11-27) — see FEATURES.md.
 18. **From a team website** (2026-11-27) — user: "scrape headshots for the opposing team… and the season statistics as the PDF sometimes has mistakes" (examples: a UFV headshot URL, https://gocascades.ca/sports/mens-volleyball/stats/2026). Built roster-photo download into `headshots/<TEAMID>/` and stats-page parsing into the season slot, plus mistake checks; saved real pages as fixtures.
 19. **Cropping headshots** (2026-12-04) — user chose "both": item zoom + left/right focus, and a crop editor for the photo files (originals kept).
+20. **Photoshop background removal + opponent photo folder** (2026-12-04) — "run scraped headshots through Photoshop background removal automatically" (Pillow-quality cut-outs look bad); "set the headshots folder for the opponent". Untested against real Photoshop (Linux sandbox); plumbing tested with a fake osascript.
 
 ## Errors worth remembering
 - Photoshop: `Can't get POSIX file`, `Error 8800`, `YOURNAME` path left in script, `:private:var:folders` temp path issue — all in `legacy/`, irrelevant now.

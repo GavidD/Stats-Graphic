@@ -46,6 +46,7 @@ FAKE_LOG=/tmp/ndi.log NDI_LIB=$PWD/tests/fakendi/libndi.so python3 stat_graphics
 Turn NDI on for a graphic and check the log: `create 'Stat Graphics - <name>'`, then periodic `frame … 1280x300 fourcc=41424752 …`; switching it off logs `destroy`.
 
 ## Real-world verification checklist (not yet done by a human)
+0. **Photoshop background removal** (never run against real Photoshop yet): crop editor → Remove backgrounds on the UFV folder with NDI off. First run: macOS asks to let Terminal control Adobe Photoshop → Allow. Check the PNGs have clean edges (hair!), `_with_background/` holds the originals, Put backgrounds back works. If it says "didn't look right", Remove Background probably isn't available → note which Photoshop version.
 1. NDI Tools installed → a graphic with NDI on appears in ProVideoPlayer's NDI sources; transparency looks right (watch for dark/fringed edges = alpha premultiplication issue); no stutter in other NDI inputs.
 2. Live men's VB game (also: a pop-up graphic set to Our team scores should appear for N s after each UBCO kill/ace/block and nothing after opponent errors): refresh 5 s; status bar shows "Last point: …" after the first kill/ace/block; double block credits one player; set change blanks it.
 3. Opponent logo dropdown flips logos on all graphics; Auto finds the file for a real opponent id.

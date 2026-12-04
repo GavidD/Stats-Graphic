@@ -18,7 +18,7 @@ On the user's Mac the app is installed by `mac/install.sh` into `~/StatGraphicsA
 python3 -m pip install pillow            # required
 python3 -m pip install pdfplumber        # optional: season-stats PDF upload
 python3 stat_graphics.py                 # opens http://127.0.0.1:8765 ; data in ~/StatGraphics
-python3 -m unittest discover -s tests -v # 20 tests, no network (uses tests/fixtures)
+python3 -m unittest discover -s tests -v # 25 tests, no network (uses tests/fixtures)
 tests/ui/run.sh                          # Playwright: every editor flow at 1280x720 + 1920x1080, zero console errors
 ```
 Env vars: `STATGFX_HOME` (data dir, use a temp dir in tests), `STATGFX_PORT` (8765), `STATGFX_NOBROWSER=1`, `NDI_LIB` (path to libndi), `NDI_RUNTIME_DIR_V6/V5/...`.
@@ -46,9 +46,9 @@ Pointing `feed_url` at a `file:///...xml` works and is the way to simulate a gam
 - Saving: never write `project.json` non-atomically; corrupt files are quarantined (`.corrupt-<ts>`) and `.bak` is tried.
 - Feeds may contain `<player>` elements with **no stat children** and a pseudo-player `uni="TM"` (skipped). Names are `"Last, First"`.
 - Network in the Claude sandbox depends on the session's environment: earlier sessions could not curl `sidearmstats.com`/team sites (proxy 403); on 2026-11-27 the user allowed full access and curl worked. Save any page you rely on as a fixture (`tests/fixtures/web_*.html.gz`). On the user's Mac it works normally.
-- Photoshop-era scripts are in `legacy/` (abandoned: Photoshop automation made the NDI video stutter). Don't revive.
+- Photoshop-era scripts are in `legacy/` (abandoned: Photoshop automation made the NDI video stutter). Don't revive live Photoshop updates. The only Photoshop use now is the one-off background-removal batch (skipped while NDI is live) — untested against real Photoshop.
 
 ## Current state (2026-11-27)
-Everything in `FEATURES.md` (incl. undo/redo, auto-hide, scoring pop-up, web import of headshots + season stats, headshot cropping) is implemented and unit-tested **except real-hardware checks**: NDI has only been tested against a fake `libndi` (struct layout matches SDK; alpha premultiplication unverified), the men's-volleyball last-scorer tracker has only been simulated, and the logo / season-PDF features have not yet been run by the user on a live show.
+Everything in `FEATURES.md` (incl. undo/redo, auto-hide, scoring pop-up, web import of headshots + season stats, headshot cropping, Photoshop background removal, opponent photo folder) is implemented and unit-tested **except real-hardware checks**: NDI has only been tested against a fake `libndi` (struct layout matches SDK; alpha premultiplication unverified), the men's-volleyball last-scorer tracker has only been simulated, and the logo / season-PDF features have not yet been run by the user on a live show.
 
 **Open request to resume:** "now add the ability to do season stats by player." Season stats already display for any chosen player (`PS:` source), so the intent was ambiguous; the user didn't pick. Candidates (details in `ROADMAP.md`): (a) season leaders as a player spec, (b) ranked "top season stats" per player (`#1, #2…` like the live ones), (c) a per-player season table graphic + "make a card for every player". **Ask which (or all) before building.**
