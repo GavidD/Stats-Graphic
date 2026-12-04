@@ -288,5 +288,46 @@ class WebImport(unittest.TestCase):
             srv.shutdown()
 
 
+class HeadshotCropping(unittest.TestCase):
+    def setUp(self):
+        self.hs = tempfile.mkdtemp(prefix="statgfx-crop-")
+        os.makedirs(os.path.join(self.hs, "UFV"))
+        im = sg.Image.new("RGB", (400, 600), (255, 255, 255))
+        sg.ImageDraw.Draw(im).rectangle((100, 50, 300, 250), fill=(255, 0, 0))       # the "face"
+        im.save(os.path.join(self.hs, "UFV", "14.jpg"), quality=95)
+        im.save(os.path.join(self.hs, "UFV", "3.jpg"), quality=95)
+
+    def test_crop_keeps_original_and_resets(self):
+        f = os.path.join(self.hs, "UFV", "14.jpg")
+        sg.crop_headshot(self.hs, "UFV/14.jpg", [0.25, 50 / 600, 0.5, 200 / 600])
+        self.assertEqual(sg.Image.open(f).size, (200, 200))
+        self.assertTrue(os.path.isfile(os.path.join(self.hs, "UFV", "_original", "14.jpg")))
+        sg.crop_headshot(self.hs, "UFV/14.jpg", [0, 0, 1, 0.5])                    # re-crop starts from the original
+        self.assertEqual(sg.Image.open(f).size, (400, 300))
+        lst = sg.list_headshots(self.hs)
+        self.assertEqual([x["folder"] for x in lst], ["UFV"])                      # _original isn't listed
+        self.assertEqual([x["name"] for x in lst[0]["files"]], ["3", "14"])        # number order
+        self.assertEqual(lst[0]["files"][1]["crop"], [0.0, 0.0, 1.0, 0.5])
+        sg.crop_headshot(self.hs, "UFV/14.jpg", None)
+        self.assertEqual(sg.Image.open(f).size, (400, 600))
+        self.assertIsNone(sg.list_headshots(self.hs)[0]["files"][1]["crop"])
+
+    def test_paths_stay_inside(self):
+        for bad in ("../x.jpg", "/etc/passwd", "UFV/nope.jpg", "UFV/../../x.jpg"):
+            with self.assertRaises(ValueError):
+                sg.hs_file(self.hs, bad)
+        with self.assertRaises(ValueError):
+            sg.crop_headshot(self.hs, "UFV/3.jpg", [0, 0, 0.01, 0.01])            # too small
+
+    def test_zoom_framing(self):
+        src = sg.Image.open(os.path.join(self.hs, "UFV", "14.jpg")).convert("RGBA")
+        args = (100, 100, "cover", 0, "rect", 0, 0, (255, 255, 255), 1.0)
+        plain = sg.build_tile(src, *args)
+        same = sg.build_tile(src, *args, 100, 50)
+        self.assertEqual(plain.tobytes(), same.tobytes())                          # defaults = old look
+        z = sg.build_tile(src, *args, 200, 50)                                      # 2x, top: mostly the red face
+        self.assertGreater(sum(1 for p in z.getdata() if p[0] > 200 and p[1] < 80), 5000)
+
+
 if __name__ == "__main__":
     unittest.main()

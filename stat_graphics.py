@@ -1033,6 +1033,98 @@ def fetch_headshots(url, folder, replace=False, max_px=1400):
     return {"roster": roster_url, "folder": folder, "saved": saved, "kept": kept, "missing": missing, "failed": failed}
 
 
+# ======================================================================
+#  HEADSHOT CROPPING  (edits the photo files; the untouched original is kept in <folder>/_original/)
+# ======================================================================
+def hs_file(hs_dir, rel):
+    """Safe path of a headshot inside hs_dir (no escaping the folder, images only)."""
+    base = os.path.realpath(hs_dir)
+    p = os.path.realpath(os.path.join(base, rel or ""))
+    if not p.startswith(base + os.sep) or os.path.splitext(p)[1].lower() not in IMG_EXT or not os.path.isfile(p):
+        raise ValueError("No such headshot: %s" % rel)
+    return p
+
+
+def _crops_file(p):
+    return os.path.join(os.path.dirname(p), "_original", "crops.json")
+
+
+def _read_crops(p):
+    try:
+        with open(_crops_file(p)) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def list_headshots(hs_dir):
+    """[{"folder": "UFV" ('' = main folder), "files": [{"f": rel path, "name", "crop": [x,y,w,h] fractions or None, "v": mtime}]}]"""
+    out = []
+    if not os.path.isdir(hs_dir):
+        return out
+    subs = [""] + sorted(d for d in os.listdir(hs_dir) if os.path.isdir(os.path.join(hs_dir, d)) and not d.startswith(("_", ".")))
+    for sub in subs:
+        d = os.path.join(hs_dir, sub)
+        files = [f for f in os.listdir(d) if os.path.splitext(f)[1].lower() in IMG_EXT and not f.startswith(".")]
+        if not files:
+            continue
+        crops = _read_crops(os.path.join(d, "x.jpg"))
+        files.sort(key=lambda f: (0, int(os.path.splitext(f)[0])) if os.path.splitext(f)[0].isdigit() else (1, f.lower()))
+        out.append({"folder": sub, "files": [{"f": os.path.join(sub, f) if sub else f, "name": os.path.splitext(f)[0],
+                                              "crop": crops.get(f), "v": int(_mtime(os.path.join(d, f)))} for f in files]})
+    return out
+
+
+def headshot_image(hs_dir, rel, size=0, original=False):
+    """JPEG bytes of a headshot (optionally its original and/or shrunk to fit size x size)."""
+    p = hs_file(hs_dir, rel)
+    o = os.path.join(os.path.dirname(p), "_original", os.path.basename(p))
+    im = ImageOps.exif_transpose(Image.open(o if original and os.path.isfile(o) else p)).convert("RGB")
+    if size:
+        im.thumbnail((size, size), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()
+
+
+def crop_headshot(hs_dir, rel, box=None):
+    """Crop a headshot to box = [x, y, w, h] (fractions of the ORIGINAL picture), or box=None to restore the original.
+    The first crop moves the untouched file to _original/, so re-cropping always starts from the full photo."""
+    p = hs_file(hs_dir, rel)
+    od = os.path.join(os.path.dirname(p), "_original")
+    orig = os.path.join(od, os.path.basename(p))
+    crops = _read_crops(p)
+    name = os.path.basename(p)
+    if box is None:
+        if os.path.isfile(orig):
+            os.replace(orig, p)
+        crops.pop(name, None)
+    else:
+        x, y, w, h = (max(0.0, min(1.0, float(v))) for v in box)
+        w, h = min(w, 1 - x), min(h, 1 - y)
+        if w < 0.02 or h < 0.02:
+            raise ValueError("That crop is too small.")
+        os.makedirs(od, exist_ok=True)
+        if not os.path.isfile(orig):
+            shutil.copy2(p, orig)
+        im = ImageOps.exif_transpose(Image.open(orig))
+        W, H = im.size
+        im = im.crop((int(round(x * W)), int(round(y * H)), int(round((x + w) * W)), int(round((y + h) * H))))
+        ext = os.path.splitext(p)[1].lower()
+        tmp = p + ".tmp"
+        if ext in (".jpg", ".jpeg"):
+            im.convert("RGB").save(tmp, format="JPEG", quality=94)
+        else:
+            im.save(tmp, format=Image.registered_extensions().get(ext, "PNG"))
+        os.replace(tmp, p)
+        crops[name] = [round(x, 5), round(y, 5), round(w, 5), round(h, 5)]
+    if os.path.isdir(od):
+        tmp = _crops_file(p) + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(crops, f)
+        os.replace(tmp, _crops_file(p))
+
+
 def value_for(feed, stat, spec):
     src, _, key = stat.partition(":")
     if src == "PS":                                   # season stats from an uploaded PDF
@@ -1483,13 +1575,15 @@ def _mtime(path):
 
 _tiles = {}
 
-def build_tile(im, w, h, fit, focus, shape, radius, border, bcol, opacity):
-    sc = (min if fit == "contain" else max)(w / im.width, h / im.height)
+def build_tile(im, w, h, fit, focus, shape, radius, border, bcol, opacity, zoom=100, focus_x=50):
+    """zoom (100-400 %) enlarges the picture inside its box; focus / focus_x (0-100 %) pick which part shows
+    when it's bigger than the box (0 = top/left, 100 = bottom/right)."""
+    sc = (min if fit == "contain" else max)(w / im.width, h / im.height) * (zoom / 100.0)
     nw, nh = max(1, int(round(im.width * sc))), max(1, int(round(im.height * sc)))
     im = im.resize((nw, nh), Image.LANCZOS)
     tile = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ox = (w - nw) // 2
-    oy = (h - nh) // 2 if fit == "contain" else int((h - nh) * (focus / 100.0))
+    ox = (w - nw) // 2 if focus_x == 50 or nw <= w else int((w - nw) * (focus_x / 100.0))
+    oy = (h - nh) // 2 if (fit == "contain" and zoom == 100) or nh <= h else int((h - nh) * (focus / 100.0))
     tile.paste(im, (ox, oy))
     S = 4
 
@@ -1553,11 +1647,13 @@ def draw_photo_item(img, it, g, feed, hs_dir, preview, logos=None):
         return box, note
     fit = it.get("fit", "cover")
     focus = max(0, min(100, num("focus", 30)))
+    zoom = max(100, min(400, num("zoom", 100) or 100))
+    focus_x = max(0, min(100, num("focus_x", 50)))
     shape = it.get("shape", "rounded")
     radius, border = max(0, num("radius", 40)), max(0, num("border", 0))
     bcol, opacity = hex_rgb(it.get("border_color", "#ffffff")), max(0, min(100, num("opacity", 100))) / 100.0
     key = (path, _mtime(path) if path else ph1, w, h, fit, focus, shape, radius, border,
-           bcol, opacity)
+           bcol, opacity, zoom, focus_x)
     tile = _tiles.get(key)
     if tile is None:
         if path:
@@ -1572,7 +1668,7 @@ def draw_photo_item(img, it, g, feed, hs_dir, preview, logos=None):
                    fill=(235, 235, 240, 255), anchor="mm")
             d.text((w // 2, h // 2 + h // 8), ph2, font=get_font("", max(8, h // 14)),
                    fill=(200, 204, 214, 255), anchor="mm")
-        tile = build_tile(src, w, h, fit, focus, shape, radius, border, bcol, opacity)
+        tile = build_tile(src, w, h, fit, focus, shape, radius, border, bcol, opacity, zoom, focus_x)
         if len(_tiles) > 80:
             _tiles.clear()
         _tiles[key] = tile
@@ -2209,6 +2305,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"project": ENGINE.project, "status": ENGINE.status(), "fonts": ENGINE.fonts})
         if path == "/api/status":
             return self.send(200, ENGINE.status())
+        if path in ("/api/headshots", "/api/headshot_img"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            hs = ENGINE.project.get("headshot_dir") or HEADSHOTS
+            if path == "/api/headshots":
+                return self.send(200, {"ok": True, "folders": list_headshots(hs)})
+            try:
+                return self.send(200, headshot_image(hs, q.get("f", [""])[0], int(q.get("size", ["0"])[0] or 0),
+                                                     q.get("orig", ["0"])[0] == "1"), "image/jpeg")
+            except Exception as e:
+                return self.send(404, {"ok": False, "error": str(e)})
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -2311,6 +2417,20 @@ class Handler(BaseHTTPRequestHandler):
                     os.remove(dest)
                     return self.send(200, {"ok": False, "error": "%s isn't a readable image." % name})
                 return self.send(200, {"ok": True, "file": name})
+            if u.path == "/api/headshot_crop":
+                req = json.loads(data or b"{}")
+                hs = ENGINE.project.get("headshot_dir") or HEADSHOTS
+                done, errs = 0, []
+                for rel in req.get("files", []):
+                    try:
+                        crop_headshot(hs, rel, None if req.get("reset") else req.get("box"))
+                        done += 1
+                    except Exception as e:
+                        errs.append("%s: %s" % (rel, e))
+                with ENGINE.lock:
+                    ENGINE.sigs.clear()
+                    ENGINE.dirty = True
+                return self.send(200, {"ok": not errs, "done": done, "error": "; ".join(errs)})
             if u.path == "/api/popup_test":
                 ENGINE.popup_test(int(q.get("i", ["-1"])[0]))
                 return self.send(200, {"ok": True})
@@ -2543,6 +2663,33 @@ details.sec>.body{padding:2px 12px 16px}
 #ssInfo ul.chk,#w_result ul{margin:2px 0 6px;padding:6px 8px 6px 22px;border-radius:var(--r2);background:var(--warn-bg);border:1px solid #6a5220;color:#ffe0a3;font-size:var(--fs-xs);line-height:1.45}
 #w_result b{color:var(--tx)}
 
+/* ---------- headshot crop editor ---------- */
+#cropper{position:fixed;left:0;right:0;bottom:0;top:var(--hdr);z-index:40;background:var(--bg);display:flex;flex-direction:column}
+.crhead{display:flex;align-items:center;gap:10px;height:52px;padding:0 12px 0 16px;border-bottom:1px solid var(--line);background:var(--surface);flex:none}
+.crhead #cropT{font-weight:650;font-size:var(--fs-lg)}
+.crhead select{width:220px}
+.crbody{flex:1;min-height:0;display:grid;grid-template-columns:280px minmax(0,1fr)}
+#crGrid{overflow-y:auto;border-right:1px solid var(--line);background:var(--surface);padding:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;align-content:start}
+#crGrid button{height:auto;padding:4px;flex-direction:column;gap:4px;border-radius:var(--r2);position:relative}
+#crGrid button img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:4px;background:#fff;display:block}
+#crGrid button span{font-size:var(--fs-xs);color:var(--tx-2)}
+#crGrid button.act{border-color:var(--acc-hi);box-shadow:0 0 0 1px var(--acc-hi)}
+#crGrid button .ct{position:absolute;top:6px;right:6px;font-size:9px;font-weight:700;padding:1px 4px;border-radius:3px;background:var(--ok);color:#05210f}
+.cred{display:flex;flex-direction:column;min-width:0;min-height:0}
+#crStage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--stagebg)}
+#crWrap{position:relative;line-height:0;overflow:hidden;user-select:none}
+#crImg{display:block;-webkit-user-drag:none}
+#crBox{position:absolute;border:2px solid #fff;outline:1px solid rgba(0,0,0,.6);box-shadow:0 0 0 9999px rgba(0,0,0,.55);cursor:move;touch-action:none}
+#crBox::before,#crBox::after{content:"";position:absolute;inset:33.33% 0;border-top:1px solid rgba(255,255,255,.35);border-bottom:1px solid rgba(255,255,255,.35);pointer-events:none}
+#crBox::after{inset:0 33.33%;border:0;border-left:1px solid rgba(255,255,255,.35);border-right:1px solid rgba(255,255,255,.35)}
+#crBox .crg{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;background:#fff;border:2px solid var(--sel);border-radius:2px;touch-action:none;z-index:1}
+#crBox .crg::before{content:"";position:absolute;inset:-8px}
+.crbar{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+.crbar label{font-size:var(--fs-sm);color:var(--tx-2)}
+.crbar select{width:150px}
+#crInfo{padding:0 16px 10px;background:var(--surface)}
+.crempty{grid-column:1/-1;padding:12px;color:var(--tx-3);font-size:var(--fs-sm)}
+
 /* ---------- toasts + popovers ---------- */
 #toasts{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);display:flex;flex-direction:column-reverse;gap:6px;align-items:center;z-index:30;pointer-events:none;width:min(560px,calc(100% - 32px))}
 .toast{pointer-events:auto;display:flex;align-items:center;gap:10px;max-width:100%;background:var(--surface-3);border:1px solid var(--line-3);border-left:4px solid var(--ok);
@@ -2670,7 +2817,10 @@ details.sec>.body{padding:2px 12px 16px}
     <div id="plSlotPh"></div>
     <div id="noteSlotPh"></div>
     <div class="two"><div class="f"><label for="i_fit">Fit</label><select id="i_fit"><option value="cover">Fill (crop)</option><option value="contain">Fit inside</option></select></div>
-     <div class="f"><label for="i_focus">Vertical focus %</label><input id="i_focus" type="number" min="0" max="100"></div></div>
+     <div class="f"><label for="i_focus">Up/down focus %</label><input id="i_focus" type="number" min="0" max="100"></div></div>
+    <div class="two"><div class="f"><label for="i_zoom">Zoom %</label><input id="i_zoom" type="number" min="100" max="400" step="5" placeholder="100"></div>
+     <div class="f"><label for="i_focusx">Left/right focus %</label><input id="i_focusx" type="number" min="0" max="100" placeholder="50"></div></div>
+    <div class="hint" id="cropHint">Zoom in, then use the focus numbers to frame the face. This frames every player's photo in this graphic the same way. To fix one photo, use <button id="cropThis" class="lnk" type="button">Crop this photo&hellip;</button></div>
     <div class="two"><div class="f"><label for="i_shape">Shape</label><select id="i_shape"><option value="rect">Rectangle</option><option value="rounded">Rounded</option><option value="circle">Circle / oval</option></select></div>
      <div class="f"><label for="i_rad">Corner radius</label><input id="i_rad" type="number" min="0"></div></div>
     <div class="two"><div class="f"><label for="i_bd">Border width</label><input id="i_bd" type="number" min="0"></div><div class="f"><label for="i_bdc">Border color</label><input id="i_bdc" type="color"></div></div>
@@ -2728,6 +2878,7 @@ details.sec>.body{padding:2px 12px 16px}
    <section class="grp stack"><h2>Headshots</h2>
     <div class="f"><label for="s_hs">Headshot folder</label><input id="s_hs" class="mono" spellcheck="false"></div>
     <div class="two"><button id="btnHs">Add headshots&hellip;</button><button id="btnHsOpen">Open folder</button></div>
+    <button id="btnHsCrop" class="wide">Crop photos&hellip;</button>
     <input type="file" id="fileHs" accept="image/*" multiple hidden>
     <div class="hint">Name photos by jersey number: <b>13.png</b>. Your team: put them in the folder. Opponents: use a subfolder named after their team ID (e.g. <b>REG/13.png</b>). An optional <b>default.png</b> fills in for missing photos.</div>
    </section>
@@ -2740,6 +2891,21 @@ details.sec>.body{padding:2px 12px 16px}
   </div>
  </aside>
 </main>
+<div id="cropper" role="dialog" aria-modal="true" aria-labelledby="cropT" hidden>
+ <div class="crhead"><span id="cropT">Crop headshots</span><select id="crFolder" aria-label="Team folder"></select><span class="sp"></span>
+  <span class="hint">Originals are kept, so you can always go back.</span><button id="crClose" class="icon ghost" aria-label="Close crop editor" title="Close (Esc)">&#10005;</button></div>
+ <div class="crbody">
+  <div id="crGrid" aria-label="Photos"></div>
+  <div class="cred">
+   <div id="crStage"><div id="crWrap"><img id="crImg" alt="Photo being cropped" draggable="false"><div id="crBox" aria-label="Crop area">
+    <div class="crg" data-c="nw" style="left:0;top:0;cursor:nwse-resize"></div><div class="crg" data-c="ne" style="left:100%;top:0;cursor:nesw-resize"></div>
+    <div class="crg" data-c="sw" style="left:0;top:100%;cursor:nesw-resize"></div><div class="crg" data-c="se" style="left:100%;top:100%;cursor:nwse-resize"></div></div></div></div>
+   <div class="crbar"><label for="crAspect">Shape</label><select id="crAspect"><option value="0">Free</option><option value="1">Square 1:1</option><option value="0.75">Portrait 3:4</option><option value="0.8">Portrait 4:5</option><option value="1.3333">Landscape 4:3</option></select>
+    <button id="crReset">Use the original</button><span class="sp"></span><button id="crAll">Same crop for the whole team&hellip;</button><button id="crSave" class="pri">Save crop</button></div>
+   <div class="hint" id="crInfo">Drag the box to move it, drag a corner to resize. The darker part is cut off.</div>
+  </div>
+ </div>
+</div>
 <div id="pop" role="dialog" aria-labelledby="popT" hidden><div class="pt" id="popT"></div><div class="pm" id="popM"></div><div class="pb" id="popB"></div><div class="perr" id="popE" hidden></div>
  <div class="pbtns"><button id="popNo">Cancel</button><button id="popOk" class="pri">OK</button></div></div>
 <script>
@@ -2756,7 +2922,7 @@ const kindOf=it=>it.kind||'text';
 const folderOf=g=>g.folder||'';
 const FIELDS=[['i_text','text'],['i_prefix','prefix'],['i_suffix','suffix'],['i_case','case'],['i_font','font'],['i_size','size'],['i_color','color'],['i_align','align'],['i_stroke','stroke'],['i_scolor','stroke_color'],['i_x','x'],['i_y','y'],
  ['i_w','w'],['i_h','h'],['i_fit','fit'],['i_focus','focus'],['i_shape','shape'],['i_rad','radius'],['i_bd','border'],['i_bdc','border_color'],['i_op','opacity'],
- ['i_psrc','photo_src'],['i_formula','formula'],['i_dec','decimals'],['i_cfmt','calc_fmt'],['i_lz','lead0'],['i_sh','shadow'],['i_shc','sh_color'],['i_sho','sh_opacity'],['i_shx','sh_x'],['i_shy','sh_y'],['i_shb','sh_blur'],['i_shs','sh_spread'],['i_hide','hide_when'],['i_hideall','hide_graphic']];
+ ['i_psrc','photo_src'],['i_formula','formula'],['i_dec','decimals'],['i_cfmt','calc_fmt'],['i_lz','lead0'],['i_sh','shadow'],['i_shc','sh_color'],['i_sho','sh_opacity'],['i_shx','sh_x'],['i_shy','sh_y'],['i_shb','sh_blur'],['i_shs','sh_spread'],['i_hide','hide_when'],['i_hideall','hide_graphic'],['i_zoom','zoom'],['i_focusx','focus_x']];
 const SH={shadow:false,sh_color:'#000000',sh_opacity:70,sh_x:10,sh_y:10,sh_blur:12,sh_spread:0};
 const D_TXT={case:'',prefix:'',suffix:'',player:'',formula:'',decimals:'1',calc_fmt:'',lead0:false};
 const D_PH={photo_src:'player',player:'',w:600,h:600,fit:'cover',focus:30,shape:'rounded',radius:40,border:0,border_color:'#ffffff',opacity:100};
@@ -2802,7 +2968,7 @@ function showKeys(anchor){
  const K=[['Click','Select an item'],['Shift / ⌘ / Ctrl + click','Add or remove from the selection'],['Drag on empty space','Select several'],['⌘ / Ctrl + A','Select every item'],
   ['Esc','Deselect (closes popups and Settings first)'],['\u2318 / Ctrl + Z','Undo'],['Shift + \u2318 / Ctrl + Z','Redo'],['Arrow keys','Nudge 1 px'],['Shift + arrows','Nudge 10 px'],['Delete / Backspace','Delete the selected items'],
   ['Drag','Move (snaps to center, edges, other items)'],['Hold Alt / Option','Turn snapping off while dragging'],['Drag a corner grip','Resize, keeping the shape'],['Shift + corner grip','Resize freely'],
-  ['Drop an image','Set the background (.ttf / .otf adds a font)']];
+  ['Drop an image','Set the background (.ttf / .otf adds a font)'],['Esc in the crop editor','Close it']];
  K.forEach(([k,t])=>{const a=document.createElement('span'),b=document.createElement('span');k.split(' + ').forEach((p,i)=>{if(i)a.append(' + ');const q=document.createElement('kbd');q.textContent=p;a.append(q)});b.textContent=t;d.append(a,b)});
  ask({anchor,title:'Keyboard shortcuts',body:d,info:true});$('pop').style.width='420px';place($('pop'),anchor);
 }
@@ -3007,7 +3173,7 @@ function fillInsp(){
  buildPlayerSel($('i_pl'),'(same as this graphic)',it.player||'');
  const ps=it.photo_src||'player';
  $('iKind').textContent=photo?(ps==='player'?'Headshot':ps==='opp_logo'?'Opponent logo':'Our team logo'):src==='CALC'?'Math (formula)':src==='CUSTOM'?'Custom text':'Text';
- show('secContent',!photo);show('secStyle',!photo);show('secPic',photo);show('whBox',photo);
+ show('cropHint',photo&&ps==='player');show('secContent',!photo);show('secStyle',!photo);show('secPic',photo);show('whBox',photo);
  $('xyHint').textContent=photo?'X/Y is the center of the picture.':'X is the left, center or right edge of the text (see Align); Y is its vertical middle.';
  show('plBox',(photo&&ps==='player')||src==='PL'||src==='PS'||src==='CALC');
  $(photo?'plSlotPh':'plSlotText').appendChild($('plBox'));
@@ -3022,7 +3188,9 @@ function liveVal(){
  $('live').textContent=it.stat==='CUSTOM'||it.stat==='CALC'||(it.stat||'').startsWith('PL:')?'':(it.stat||'').startsWith('PS:')?(seasonCols().length?'':'Upload a season stats PDF in Settings first.'):(v!==undefined?'Live value right now: '+v:'No live value yet (showing a placeholder)');
 }
 for(const [id,k] of FIELDS)$(id).addEventListener('input',()=>{
- const it=item();if(!it)return;const el=$(id);it[k]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;
+ const it=item();if(!it)return;const el=$(id);
+ if((k==='zoom'||k==='focus_x')&&el.value===''){delete it[k];changed();return}   /* blank = default framing */
+ it[k]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;
  if(k==='shadow')shadowUI(it);if(k==='hide_when')show('hideAllRow',!!it.hide_when);changed()});
 $('i_formula').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
 $('i_pl').onchange=e=>{const it=item();if(!it)return;it.player=e.target.value;changed()};
@@ -3124,6 +3292,63 @@ function renderSeason(){const I=((S.status&&S.status.season)||{info:{}}).info,e=
 function checkList(list,title){const u=document.createElement('ul');u.className='chk';u.setAttribute('aria-label',title);u.title=title;
  list.slice(0,6).forEach(c=>{const li=document.createElement('li');li.textContent=c;u.appendChild(li)});
  if(list.length>6){const li=document.createElement('li');li.textContent='+'+(list.length-6)+' more';u.appendChild(li)}return u}
+/* ---------- headshot crop editor ---------- */
+let CR={folders:[],files:[],cur:null,rect:[0,0,1,1]};
+const crOpen=()=>!$('cropper').hidden;
+async function openCropper(rel){
+ let j;try{j=await (await fetch('/api/headshots')).json()}catch(e){toast('Cannot reach the app - is it still running?','err');return}
+ CR.folders=j.folders||[];const sel=$('crFolder');sel.innerHTML='';
+ CR.folders.forEach(f=>opt(sel,f.folder,f.folder?f.folder+' ('+f.files.length+')':'Main folder - our team ('+f.files.length+')'));
+ const want=rel?(rel.includes('/')?rel.split('/')[0]:''):(((S.status||{}).team_ids||{}).O||'');
+ if(CR.folders.some(f=>f.folder===want))sel.value=want;
+ $('cropper').hidden=false;$('crClose').focus();crFolder(rel);
+}
+function closeCropper(){$('cropper').hidden=true;$('btnHsCrop').focus()}
+function crFolder(rel){const f=CR.folders.find(x=>x.folder===$('crFolder').value);CR.files=f?f.files:[];const g=$('crGrid');g.innerHTML='';
+ if(!CR.files.length){const d=document.createElement('div');d.className='crempty';d.textContent='No headshots yet. Use Settings \u2192 From a team website \u2192 Get headshots, or Add headshots.';g.appendChild(d);CR.cur=null;crShow();return}
+ CR.files.forEach(x=>{const b=document.createElement('button');b.dataset.f=x.f;b.setAttribute('aria-label','Photo '+x.name+(x.crop?' (cropped)':''));
+  const im=document.createElement('img');im.alt='';im.loading='lazy';im.src='/api/headshot_img?size=200&f='+encodeURIComponent(x.f)+'&v='+x.v;
+  const t=document.createElement('span');t.textContent=/^\d+$/.test(x.name)?'#'+x.name:x.name;b.append(im,t);
+  if(x.crop){const c=document.createElement('span');c.className='ct';c.textContent='CROPPED';b.appendChild(c)}
+  b.onclick=()=>crPick(x.f);g.appendChild(b)});
+ crPick(rel&&CR.files.some(x=>x.f===rel)?rel:CR.files[0].f)}
+function crPick(f){CR.cur=CR.files.find(x=>x.f===f)||null;[...$('crGrid').querySelectorAll('button')].forEach(b=>b.classList.toggle('act',b.dataset.f===f));
+ CR.rect=CR.cur&&CR.cur.crop?CR.cur.crop.slice():[0,0,1,1];crShow()}
+function crShow(){const img=$('crImg');$('crWrap').style.display=CR.cur?'':'none';['crSave','crAll','crReset'].forEach(i=>$(i).disabled=!CR.cur);if(!CR.cur)return;
+ $('crReset').disabled=!CR.cur.crop;img.onload=()=>{crFit();crDraw()};img.src='/api/headshot_img?orig=1&size=1600&f='+encodeURIComponent(CR.cur.f)+'&v='+CR.cur.v;
+ $('crInfo').textContent=(CR.cur.crop?'This photo is cropped. ':'')+'Drag the box to move it, drag a corner to resize. The darker part is cut off.'}
+function crFit(){const img=$('crImg'),st=$('crStage');if(!img.naturalWidth)return;const k=Math.min((st.clientWidth-40)/img.naturalWidth,(st.clientHeight-40)/img.naturalHeight);
+ img.style.width=Math.floor(img.naturalWidth*k)+'px';img.style.height=Math.floor(img.naturalHeight*k)+'px'}
+new ResizeObserver(()=>{if(crOpen()){crFit();crDraw()}}).observe($('crStage'));
+function crDraw(){const img=$('crImg'),W=img.clientWidth,H=img.clientHeight,[x,y,w,h]=CR.rect,b=$('crBox');
+ b.style.left=x*W+'px';b.style.top=y*H+'px';b.style.width=w*W+'px';b.style.height=h*H+'px'}
+function crAspect(r,anchor){const a=Number($('crAspect').value),img=$('crImg');if(!a||!img.naturalWidth)return r;
+ const W=img.naturalWidth,H=img.naturalHeight;let [x,y,w,h]=r;h=w*W/a/H;if(h>1){h=1;w=h*H*a/W}if(y+h>1)y=1-h;if(x+w>1)x=1-w;return [Math.max(0,x),Math.max(0,y),w,h]}
+$('crAspect').onchange=()=>{CR.rect=crAspect(CR.rect);crDraw()};
+$('crBox').addEventListener('pointerdown',e=>{
+ e.preventDefault();const img=$('crImg'),W=img.clientWidth,H=img.clientHeight,c=e.target.dataset.c||'',r0=CR.rect.slice(),sx=e.clientX,sy=e.clientY,a=Number($('crAspect').value);
+ const ratio=a?a*img.naturalHeight/img.naturalWidth:0;   /* w/h in fractions */
+ const mv=ev=>{let dx=(ev.clientX-sx)/W,dy=(ev.clientY-sy)/H,[x,y,w,h]=r0;const m=.03;
+  if(!c){x=Math.min(Math.max(0,x+dx),1-w);y=Math.min(Math.max(0,y+dy),1-h)}
+  else{let L=x,T=y,R=x+w,B=y+h;if(c.includes('w'))L=Math.min(Math.max(0,L+dx),R-m);if(c.includes('e'))R=Math.max(Math.min(1,R+dx),L+m);
+   if(c.includes('n'))T=Math.min(Math.max(0,T+dy),B-m);if(c.includes('s'))B=Math.max(Math.min(1,B+dy),T+m);
+   if(ratio){const nw=R-L;let nh=nw/ratio;if(c.includes('n')){T=B-nh;if(T<0){T=0;nh=B;const w2=nh*ratio;if(c.includes('w'))L=R-w2;else R=L+w2}}else{B=T+nh;if(B>1){B=1;nh=1-T;const w2=nh*ratio;if(c.includes('w'))L=R-w2;else R=L+w2}}}
+   x=L;y=T;w=R-L;h=B-T}
+  CR.rect=[x,y,w,h];crDraw()};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up)});
+async function crPost(files,body,msg){try{const j=await (await fetch('/api/headshot_crop',{method:'POST',body:JSON.stringify(Object.assign({files},body))})).json();
+  if(!j.ok){toast(j.error||'Crop failed','err');return false}toast(msg(j.done));
+  const keep=CR.cur&&CR.cur.f,fd=$('crFolder').value;const r=await (await fetch('/api/headshots')).json();CR.folders=r.folders||[];$('crFolder').value=fd;crFolder(keep);preview();return true}
+ catch(e){toast('Cannot reach the app - is it still running?','err');return false}}
+$('crSave').onclick=()=>crPost([CR.cur.f],{box:CR.rect},n=>'Photo '+CR.cur.name+' cropped.');
+$('crReset').onclick=()=>crPost([CR.cur.f],{reset:true},n=>'Photo '+CR.cur.name+' is back to the original.');
+$('crAll').onclick=async()=>{const fd=$('crFolder').value,n=CR.files.length;
+ if(!await ask({anchor:$('crAll'),title:'Crop all '+n+' photos in '+(fd||'the main folder')+' the same way?',msg:'Uses the same box on every photo. Works best when the team\u2019s photos are all framed alike. Originals are kept.',ok:'Crop all '+n}))return;
+ crPost(CR.files.map(x=>x.f),{box:CR.rect},k=>k+' photos cropped.')};
+$('crFolder').onchange=()=>crFolder();$('crClose').onclick=closeCropper;
+$('btnHsCrop').onclick=()=>openCropper();
+$('cropThis').onclick=()=>{const n=$('note').textContent,m=/^Photo: (.+)$/.exec(n);if(!m){toast('No photo file is shown for this item right now.','info');return}openCropper(m[1])};
+
 /* ---------- from a team website (headshots + season stats) ---------- */
 const wEdited={U:false,O:false};
 function webFill(force){const sd=$('w_side').value,st=S.status||{},sug=((st.web_sites||{})[sd])||'',id=((st.team_ids||{})[sd])||'';
@@ -3204,6 +3429,7 @@ function dupSel(){const its=selItems();if(!its.length)return;
 function delSel(){const on=ids();if(!on.length)return;cur().items=cur().items.filter(i=>!on.includes(i.id));sel=null;ms=[];fillInsp();changed()}
 $('tDup').onclick=dupSel;$('tDel').onclick=delSel;$('mDup').onclick=dupSel;$('mDel').onclick=delSel;
 document.addEventListener('keydown',e=>{
+ if(crOpen()){if(e.key==='Escape'&&!popDone){e.preventDefault();closeCropper()}return}
  if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))return;
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
  if(e.ctrlKey&&!e.metaKey&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}

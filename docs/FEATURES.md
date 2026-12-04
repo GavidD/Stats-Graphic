@@ -33,7 +33,7 @@ Examples: `U:attack.k / U:attack.ta` · `(PL:attack.k - PL:attack.e) / PL:attack
 ## Items
 Common: `id, kind ("text"|"photo"), x, y`, shadow: `shadow, sh_color, sh_opacity, sh_x, sh_y, sh_blur, sh_spread`.
 - **Text**: `stat, text, prefix, suffix, case, player, font, size (default 300), color, align, stroke, stroke_color, formula, decimals, calc_fmt, lead0`, auto-hide `hide_when` (`""` | `empty` | `zero`), `hide_graphic` (bool). Both absent unless the user sets them.
-- **Photo** (`kind:"photo"`): `photo_src` = `player` (headshot) | `opp_logo` | `our_logo`; `player, w, h, fit (cover|contain), focus (0–100 vertical), shape (rect|rounded|circle), radius, border, border_color, opacity`. "+ Logo" creates `opp_logo`, contain, rect.
+- **Photo** (`kind:"photo"`): `photo_src` = `player` (headshot) | `opp_logo` | `our_logo`; `player, w, h, fit (cover|contain), focus (0–100 vertical), zoom (100–400 %, absent = 100), focus_x (0–100 horizontal, absent = 50), shape (rect|rounded|circle), radius, border, border_color, opacity`. "+ Logo" creates `opp_logo`, contain, rect.
 
 ## Graphics, folders, output
 `graphic = {name, background (file in assets/), folder, player, ndi, items[]}` + optional pop-up fields `popup` (bool), `popup_on` (`U`|`O`|`A`), `popup_secs` (1–120, default 5). Folders are organizational **and** become output subfolders. Output file = `<output_dir>/<folder>/<slug(name)>.png` (duplicates get `_<index>`). Drag graphics onto folders; duplicate / delete / new.
@@ -49,6 +49,11 @@ Inspector → Content → **Hide on air**: *Never* / *When it has no value* / *W
 
 ## Headshots
 `<headshots>/<TEAMID>/13.png` (any team); our own team also `<headshots>/13.png`; optional `default.png`. Number matching tolerates leading zeros. Missing photo → placeholder in the editor, nothing drawn on export.
+
+## Cropping headshots
+Two ways (user asked for both, 2026-12-04):
+- **Framing per picture item** (Inspector → Picture): **Zoom %** + **Left/right focus %** next to **Up/down focus %**. Frames every player's photo in that graphic the same way; files untouched. Blank field = default (field removed from the item, so old projects are unchanged).
+- **Crop editor** (Settings → Headshots → **Crop photos…**, or "Crop this photo…" under a headshot item's framing hint): full-screen overlay; pick the team folder, click a thumbnail, drag the box / corners (shape: Free, 1:1, 3:4, 4:5, 4:3), **Save crop**, **Use the original**, or **Same crop for the whole team…** (same box, as fractions, on every photo in the folder — good for teams whose photos are all framed alike). The first crop copies the untouched photo to `<folder>/_original/` and every re-crop starts from it; boxes are remembered in `_original/crops.json`. Outputs re-render (photo mtime is part of the change signature). API: `GET /api/headshots`, `GET /api/headshot_img?f=&size=&orig=1`, `POST /api/headshot_crop {files, box:[x,y,w,h] | reset:true}` (paths are checked to stay inside the headshot folder).
 
 ## Logos
 `<logos>/` folder (default `~/StatGraphics/logos`). Header dropdown **Opponent logo** (+ settings dropdown **Our team logo**) = `project.opp_logo` / `our_logo`: `"auto"` | `"none"` | filename. **Auto** matches by team id or name (exact → name contains → id contains, e.g. `BDN.png`, `brandon.png`, `BDN_logo.png`). Changing it re-renders every graphic that has an `opp_logo` photo.
