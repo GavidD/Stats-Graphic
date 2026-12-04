@@ -396,5 +396,33 @@ class OpponentPhotoFolder(unittest.TestCase):
         self.assertEqual(sg.opp_photo_dir(f, hs), os.path.join(hs, "BDN"))
 
 
+class BasketballSeason(unittest.TestCase):
+    """Basketball season stats: three columns called AVG, made-attempts pairs, conference-only page, per-game table."""
+    def test_pdf(self):
+        try:
+            d = sg.parse_season_pdf(os.path.join(FIX, "2026_Season_Stats_tru_wbb.pdf"))
+        except ValueError as e:
+            self.skipTest(str(e))                              # pdfplumber not installed
+        keys = [k for k, _ in d["columns"]]
+        for k in ("min_avg", "reb_avg", "pts_avg", "fgm", "fga", "3fgm", "3fga", "ftm", "fta", "gp", "gs"):
+            self.assertIn(k, keys)
+        self.assertFalse(any(k.endswith("_2") for k in keys))  # conference-only page ignored
+        self.assertNotIn("avg", keys)
+        h = next(p for p in d["players"] if p["num"] == "12")["stats"]
+        self.assertEqual((h["min_avg"], h["reb_avg"], h["pts_avg"], h["pts"]), ("36.1", "13.1", "12.9", "103"))
+        self.assertEqual((h["fgm"], h["fga"], h["gp"], h["gs"]), ("37", "101", "8", "7"))
+        self.assertEqual((h["avg"], h["avg_3"]), ("36.1", "12.9"))   # old keys still work
+        self.assertEqual(d["record"], "3-5")
+        self.assertEqual(sg.season_checks(d), [])
+        bad = {"players": [dict(num="1", name="X", stats=dict(h, fgpct=".500", tot="99"))]}
+        c = sg.season_checks(bad)
+        self.assertTrue(any("FG%" in x for x in c) and any("rebounds" in x for x in c))
+
+    def test_web_totals_not_overwritten(self):
+        d = sg.parse_season_html(WebImport.page("web_ufv_wbb_stats.html.gz"), "u")
+        s = next(p for p in d["players"] if p["num"] == "3")["stats"]
+        self.assertEqual((s["scoring.pts"], s["avg.pts"], s["ast"], s["avg.ast"]), ("128", "16.0", "25", "3.1"))
+
+
 if __name__ == "__main__":
     unittest.main()

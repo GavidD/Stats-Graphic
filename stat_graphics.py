@@ -542,6 +542,8 @@ def parse_season_pdf(path):
             m = re.search(r"Overall Record:\s*(\S+)", text)
             if m and not out["record"]:
                 out["record"] = m.group(1)
+            if re.search(r"conference games only|conference only", text, re.I):
+                continue                                   # same table again for conference games: overall only
             i = 0
             while i < len(lines):
                 labels = [w["text"].lower().strip(".") for w in lines[i]]
@@ -615,7 +617,55 @@ def parse_season_pdf(path):
         else:
             merged[k] = r
     out["players"] = list(merged.values())
+    season_tidy(out)
     return out
+
+
+AVG_OF = {"TOT": "REB", "MIN": "MIN", "PTS": "PTS"}       # 'AVG' right after these columns means...
+
+
+def season_tidy(d):
+    """Make PDF columns usable on graphics (basketball etc.), without breaking older keys:
+    - a column called just 'AVG' is named after the column before it: MIN AVG, REB AVG, PTS AVG (min_avg ...);
+    - 'made-attempts' columns ('37-101' under FG-FGA, '8-7' under GP-GS) also get one column per number.
+    The old key (avg, avg_2, fg_fga ...) is kept in every row, so existing graphics keep working."""
+    cols, new, used = d.get("columns", []), [], {k for k, _ in d.get("columns", [])}
+    rows = [r["stats"] for r in d.get("players", [])] + list((d.get("summary") or {}).values())
+    prev = None
+    for k, lab in cols:
+        base = lab.split()[-1].upper() if lab else ""
+        if base == "AVG" and prev and re.match(r"^avg(_\d+)?$", k.split(".")[-1]):
+            pb = prev[1].split()[-1].upper()
+            name = AVG_OF.get(pb, pb)
+            nk = _col_key("", name + "_avg")
+            if nk not in used:
+                used.add(nk)
+                new.append([nk, "%s AVG" % name])
+                for st in rows:
+                    if k in st:
+                        st[nk] = st[k]
+                prev = (k, lab)
+                continue
+        new.append([k, lab])
+        m = re.match(r"^([0-9A-Za-z]+)-([0-9A-Za-z]+)$", lab.split()[-1] if lab else "")
+        if m:
+            a, b = m.group(1), m.group(2)
+            pair = (a.upper() + "A" == b.upper() or (b.upper().endswith("A") and a.upper().endswith(b.upper()[:-1])))
+            parts = [(_col_key("", a + "m"), a + " made"), (_col_key("", a + "a"), a + " attempts")] if pair \
+                else [(_col_key("", a), a), (_col_key("", b), b)]
+            if not any(pk in used for pk, _ in parts):
+                vals = [st.get(k, "") for st in rows]
+                if any(re.match(r"^\d+-\d+$", v or "") for v in vals):
+                    for pk, pl in parts:
+                        used.add(pk)
+                        new.append([pk, pl])
+                    for st in rows:
+                        mm = re.match(r"^(\d+)-(\d+)$", st.get(k, "") or "")
+                        if mm:
+                            st[parts[0][0]], st[parts[1][0]] = mm.group(1), mm.group(2)
+        prev = (k, lab)
+    d["columns"] = new
+    return d
 
 
 def season_row(feed, p):
@@ -850,9 +900,9 @@ def parse_season_html(text, url=""):
     """SIDEARM cumulative stats page -> the same dict parse_season_pdf returns (so PS: keys match)."""
     p = _Tables()
     p.feed(text)
-    tables = [t for t in p.tables if t["head"]]
-    overall = [t for t in tables if t["caption"].strip().lower().startswith("individual overall")]
-    tables = overall or [t for t in tables if not t["caption"].strip().lower().startswith("individual conference")]
+    tables = [t for t in p.tables if t["head"] and "conference" not in t["caption"].lower()]
+    indiv = [t for t in tables if "individual" in t["caption"].lower()]   # volleyball "Individual Overall …", basketball "Overall Individual …"
+    tables = indiv or tables
     out = {"title": "", "asof": time.strftime("%b %d, %Y").replace(" 0", " "), "record": "", "columns": [], "players": [],
            "summary": {}, "source": "web", "url": url}
     m = re.search(r"<title>\s*(.*?)\s*</title>", text, re.S | re.I)
@@ -870,9 +920,14 @@ def parse_season_html(text, url=""):
         i_num = labels.index("#") if "#" in labels else labels.index("no")
         i_name = labels.index("player") if "player" in labels else labels.index("name")
         stat_cols = []
+        per_game = bool(re.search(r"average|per game", t["caption"], re.I))   # e.g. basketball "Individual Player Averages"
         for i, (grp, lab, hid) in enumerate(cols):
             if i in (i_num, i_name) or hid or not lab or lab.lower() in ("bio link", "bio"):
                 continue
+            if per_game and not grp:
+                if lab.upper() == "GP":
+                    continue                                   # same as the totals table
+                grp = "Avg"
             key = _col_key(grp, lab)
             stat_cols.append((i, key, ("%s %s" % (grp.title(), lab)).strip()))
             if key not in seen:
@@ -937,6 +992,16 @@ def season_checks(d):
         sa, pts = f(r, "serve.sa"), f(r, "pts")
         if None not in (k, sa, bs, ba, pts) and abs(k + sa + bs + ba / 2 - pts) > 0.01:
             warn.append("%s: points %s but kills + aces + blocks = %g" % (who, r["stats"]["pts"], k + sa + bs + ba / 2))
+        for a, b, p in (("fgm", "fga", "fgpct"), ("3fgm", "3fga", "3fgpct"), ("ftm", "fta", "ftpct")):
+            mk, at, pc = f(r, a), f(r, b), f(r, p)
+            if None not in (mk, at, pc) and at > 0 and abs(mk / at - pc) > 0.0015:
+                warn.append("%s: %s is %s but %g / %g = %.3f" % (who, p.replace("pct", "%").upper(), r["stats"][p], mk, at, mk / at))
+        o, de, tot = f(r, "off"), f(r, "def"), f(r, "tot")
+        if None not in (o, de, tot) and abs(o + de - tot) > 0.01:
+            warn.append("%s: rebounds %g but offensive + defensive = %g" % (who, tot, o + de))
+        fg, f3, ft, tp = f(r, "fgm"), f(r, "3fgm"), f(r, "ftm"), f(r, "pts")
+        if None not in (fg, f3, ft, tp) and r["stats"].get("fg_fga") is not None and abs(2 * fg + f3 + ft - tp) > 0.01:
+            warn.append("%s: points %g but 2 x FG + 3FG + FT = %g" % (who, tp, 2 * fg + f3 + ft))
     import difflib
     for n, names in nums.items():
         if len(names) > 1:
@@ -3151,6 +3216,7 @@ details.sec>.body{padding:2px 12px 16px}
     <label class="check" for="w_replace"><input type="checkbox" id="w_replace">Replace photos I already have (old ones go to a _replaced folder)</label>
     <label class="check" for="w_bg"><input type="checkbox" id="w_bg">Then remove the backgrounds in Photoshop (Mac &middot; before the show)</label>
     <div class="two"><button id="w_hs">Get headshots</button><button id="w_stats">Get season stats</button></div>
+    <button id="w_pdf" class="wide" title="Use the team's season stats PDF instead of the web page">Upload their season stats PDF instead&hellip;</button>
     <div id="w_result" class="hint" role="status"></div>
    </section>
    <section class="grp stack"><h2>Output</h2>
@@ -3689,9 +3755,10 @@ $('w_stats').onclick=()=>webBusy($('w_stats'),'Reading\u2026',async()=>{
  await poll();fillInsp();preview();
  toast('Loaded '+j.players+' players from the web'+(j.checks.length?' - '+j.checks.length+' possible mistake'+(j.checks.length>1?'s':'')+' found, see Settings':'')+'.',j.checks.length?'info':'ok',j.checks.length?8000:3500)});
 $('btnSeason').onclick=()=>$('fileSeason').click();
+$('w_pdf').onclick=()=>{$('ss_side').value=$('w_side').value;$('fileSeason').click()};
 $('fileSeason').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
  try{const r=await fetch('/api/upload?kind=season&side='+$('ss_side').value+'&name='+encodeURIComponent(f.name),{method:'POST',body:f});const j=await r.json();
-  if(!j.ok){toast(j.error||'Upload failed','err');return}await poll();fillInsp();preview();toast('Loaded '+j.players+' players and '+j.columns+' stat columns.'+((j.checks||[]).length?' '+j.checks.length+' possible mistake'+(j.checks.length>1?'s':'')+' found - see Settings.':''),(j.checks||[]).length?'info':'ok',(j.checks||[]).length?8000:3500)}
+  if(!j.ok){toast(j.error||'Upload failed','err');return}await poll();fillInsp();preview();toast('Loaded '+j.players+' players and '+j.columns+' stat columns for '+($('ss_side').value==='O'?'the opponent':'our team')+'.'+((j.checks||[]).length?' '+j.checks.length+' possible mistake'+(j.checks.length>1?'s':'')+' found - see Settings.':''),(j.checks||[]).length?'info':'ok',(j.checks||[]).length?8000:3500)}
  catch(err){toast('Upload failed - is the app still running?','err')}};
 function renderSettings(){const p=S.project;renderSeason();webFill();$('s_logo').value=p.logo_dir||'';buildLogoSels();$('s_feed').value=p.feed_url;$('s_int').value=p.interval;$('s_out').value=p.output_dir;$('s_our').value=p.our_team;$('s_hs').value=p.headshot_dir||''}
 function buildAll(){renderList();renderGraphic();renderSettings();buildFonts();sel=null;fillInsp();preview()}

@@ -40,6 +40,8 @@ See the checklist at the end of `TESTING.md` (NDI alpha, men's VB tracker live, 
 - `TEAM_SITES` is missing Trinity Western, Alberta, Lethbridge (domains not confirmed) — paste their link for now.
 - Conference-only season tables (the page has them; we read Overall only).
 
+- Basketball web (`fg.fgm`, `scoring.pts`) and PDF (`fgm`, `pts`) season keys differ; unify if he switches sources often.
+
 ## 3. Known limitations
 - Last-scorer tracker (men's VB) only sees what changes between refreshes: at long intervals several points blur together (largest increase / team-with-rising-points wins); blank until the first point after launch; opponent-error points keep the previous scorer; double blocks credit one player.
 - NDI untested against the real runtime; alpha is straight RGBA; frames re-sent at 5 fps.

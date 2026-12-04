@@ -160,6 +160,9 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  ok(await E(()=>!!$('ssInfo').querySelector('ul.chk')),'mistakes listed under the team');ok((await E(()=>$('ssInfo').textContent)).includes('from the web'),'season source says web');
  await shot('web_import');
  await p.fill('#w_url','https://example.com/nope');await p.click('#w_stats');ok(await toastHas("doesn't look like a team page"),'bad link explained');
+ await p.selectOption('#w_side','O');const [fc]=await Promise.all([p.waitForEvent('filechooser'),p.click('#w_pdf')]);await fc.setFiles(FIX+'2026_Season_Stats_tru_wbb.pdf');
+ ok(await toastHas('for the opponent'),'opponent season PDF uploaded from the web section');
+ ok((await E(()=>S.status.season.columns.map(c=>c[0]))).includes('pts_avg'),'basketball PDF gives PTS AVG');
  await p.click('#btnSetClose');
  // --- headshot cropping ---
  await E(()=>{gi=0;buildAll()});await wait(600);await E(()=>setSel(['p1']));await wait(400);

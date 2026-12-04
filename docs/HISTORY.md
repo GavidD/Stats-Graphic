@@ -23,6 +23,7 @@ Condensed timeline so a new session knows *why* things are the way they are.
 18. **From a team website** (2026-11-27) — user: "scrape headshots for the opposing team… and the season statistics as the PDF sometimes has mistakes" (examples: a UFV headshot URL, https://gocascades.ca/sports/mens-volleyball/stats/2026). Built roster-photo download into `headshots/<TEAMID>/` and stats-page parsing into the season slot, plus mistake checks; saved real pages as fixtures.
 19. **Cropping headshots** (2026-12-04) — user chose "both": item zoom + left/right focus, and a crop editor for the photo files (originals kept).
 20. **Photoshop background removal + opponent photo folder** (2026-12-04) — "run scraped headshots through Photoshop background removal automatically" (Pillow-quality cut-outs look bad); "set the headshots folder for the opponent". Untested against real Photoshop (Linux sandbox); plumbing tested with a fake osascript.
+21. **Basketball season stats** (2026-12-04) — "multiple stat columns labeled AVG are messing it up"; user uploaded TRU women's basketball `cume` PDF (now `tests/fixtures/2026_Season_Stats_tru_wbb.pdf`). Fixed AVG naming, made-attempts split, conference page, web per-game overwrite; added "Upload their season stats PDF instead".
 
 ## Errors worth remembering
 - Photoshop: `Can't get POSIX file`, `Error 8800`, `YOURNAME` path left in script, `:private:var:folders` temp path issue — all in `legacy/`, irrelevant now.

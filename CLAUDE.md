@@ -18,7 +18,7 @@ On the user's Mac the app is installed by `mac/install.sh` into `~/StatGraphicsA
 python3 -m pip install pillow            # required
 python3 -m pip install pdfplumber        # optional: season-stats PDF upload
 python3 stat_graphics.py                 # opens http://127.0.0.1:8765 ; data in ~/StatGraphics
-python3 -m unittest discover -s tests -v # 25 tests, no network (uses tests/fixtures)
+python3 -m unittest discover -s tests -v # 27 tests, no network (uses tests/fixtures)
 tests/ui/run.sh                          # Playwright: every editor flow at 1280x720 + 1920x1080, zero console errors
 ```
 Env vars: `STATGFX_HOME` (data dir, use a temp dir in tests), `STATGFX_PORT` (8765), `STATGFX_NOBROWSER=1`, `NDI_LIB` (path to libndi), `NDI_RUNTIME_DIR_V6/V5/...`.
