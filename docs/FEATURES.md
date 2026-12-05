@@ -21,6 +21,9 @@ Missing values render as empty text (or a placeholder in the editor). `prefix`/`
 - `A:@last` — last player to score (either team); `U:@last`, `O:@last` — last scorer for that team. Blank until someone has scored.
 - Empty = inherit the graphic's player. "Make a card for every player…" duplicates a graphic per roster player with `U:<num>`.
 
+## Quick player switch (type a number)
+"This graphic" → **Player** box with an **Us / Opp** toggle (remembered per browser): type a jersey number and press **Enter** → the open graphic's `player` becomes `U:23` / `O:23`. `o23` / `u23` (also `h`/`v`) override the toggle. Typing a digit anywhere in the editor (not in a text field) jumps into the box, so it's just *number + Enter*. While typing it shows who that is ("Enter → #23 Merrigan, Hailey (the opponent)"); numbers not on the roster are refused (red) and nothing changes. Enter saves immediately (`flush()`), and `set_project` wakes the engine (`Engine.wake`) so the PNG/NDI frame is redrawn right away instead of on the next 0.5 s tick. Made for free throws: the play-by-play only shows the shooter after the shot.
+
 ## Top / important stats (`PL:TOPn`)
 `top_stats()` ranks a player's *important* stats (`IMPORTANT` list per sport, zeros skipped). Volleyball also ranks **hitting %** (`RATIOS`): never shown below .250 or under 5 attempts; ≥ .600 ranks #1; in between it's placed relative to the player's best count. Labels pluralize/singularize ("1 Ace", "3 Aces").
 

@@ -200,6 +200,19 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  ok((await E(()=>$('w_team').value))==='UFV','web import saves to the chosen opponent folder');
  await p.selectOption('#s_opphs','');await wait(600);ok((await E(()=>S.project.opp_headshots))===undefined,'Auto removes the setting');
  await p.click('#btnSetClose');
+ // --- quick player switch (type a number + Enter) ---
+ await E(()=>{gi=0;buildAll()});await wait(800);await E(()=>document.activeElement.blur());await p.click('#gqU');await E(()=>document.activeElement.blur());
+ const png=HOME+'/output/Lower_thirds/Player_card.png',m0=fs.existsSync(png)?fs.statSync(png).mtimeMs:0;
+ await p.keyboard.press('1');ok((await E(()=>document.activeElement.id))==='gquick','typing a digit jumps to the player box');
+ await p.keyboard.press('0');ok((await E(()=>$('gqmsg').textContent)).includes('#10'),'shows who #10 is before Enter: '+await E(()=>$('gqmsg').textContent));
+ const t0=Date.now();await p.keyboard.press('Enter');ok((await E(()=>cur().player))==='U:10','Enter puts #10 on the graphic');
+ let fresh=false;for(let i=0;i<40&&!fresh;i++){await wait(50);fresh=fs.existsSync(png)&&fs.statSync(png).mtimeMs>m0}
+ ok(fresh,'output PNG rewritten in '+(Date.now()-t0)+' ms');ok(Date.now()-t0<1500,'player switch reaches the PNG fast');
+ await p.keyboard.type('o8');await p.keyboard.press('Enter');ok((await E(()=>cur().player))==='O:8','o8 = opponent #8');
+ await p.click('#gqO');await p.fill('#gquick','99');await p.keyboard.press('Enter');
+ ok((await E(()=>cur().player))==='O:8'&&(await E(()=>$('gqmsg').className)).includes('err'),'unknown number refused, player unchanged');
+ await shot('quickplayer');await p.keyboard.press('Escape');await p.click('#gqU');
+ await p.keyboard.press('Control+z');await wait(300);
  // --- shortcuts + empty state ---
  await p.click('#btnKeys');await wait(200);ok((await E(()=>$('popB').querySelectorAll('kbd').length))>10,'shortcuts popover');await shot('shortcuts');await p.keyboard.press('Escape');
  await E(()=>{gi=S.project.graphics.findIndex(g=>!g.background);buildAll()});await wait(700);await shot('empty');

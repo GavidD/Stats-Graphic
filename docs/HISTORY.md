@@ -24,6 +24,7 @@ Condensed timeline so a new session knows *why* things are the way they are.
 19. **Cropping headshots** (2026-12-04) — user chose "both": item zoom + left/right focus, and a crop editor for the photo files (originals kept).
 20. **Photoshop background removal + opponent photo folder** (2026-12-04) — "run scraped headshots through Photoshop background removal automatically" (Pillow-quality cut-outs look bad); "set the headshots folder for the opponent". Untested against real Photoshop (Linux sandbox); plumbing tested with a fake osascript.
 21. **Basketball season stats** (2026-12-04) — "multiple stat columns labeled AVG are messing it up"; user uploaded TRU women's basketball `cume` PDF (now `tests/fixtures/2026_Season_Stats_tru_wbb.pdf`). Fixed AVG naming, made-attempts split, conference page, web per-game overwrite; added "Upload their season stats PDF instead".
+22. **Quick player switch** (2026-12-05) — "fast way to switch the player for whoever is shooting a free throw… the play-by-play doesn't update till after the free throw… let me type into the box". Built type-a-number + Enter; engine wakes on save.
 
 ## Errors worth remembering
 - Photoshop: `Can't get POSIX file`, `Error 8800`, `YOURNAME` path left in script, `:private:var:folders` temp path issue — all in `legacy/`, irrelevant now.

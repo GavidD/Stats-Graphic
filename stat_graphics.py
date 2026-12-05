@@ -2281,6 +2281,7 @@ class Engine:
         self.pop_force = {}                      # graphic index -> time of a "Test now"
         self.pop_wake, self.pop_live = None, []
         self.job = None                          # background job shown in the UI (Photoshop background removal)
+        self.wake = threading.Event()            # set by set_project: render now instead of after the 0.5 s tick
         self.ndi = NDIOut()
         load_season()
         self.want_fetch, self.dirty, self.next = True, True, 0
@@ -2505,7 +2506,8 @@ class Engine:
 
     def loop(self):
         while True:
-            time.sleep(0.5)
+            self.wake.wait(0.5)
+            self.wake.clear()
             with self.lock:
                 p = self.project
                 due = p.get("running") and time.time() >= self.next
@@ -2534,6 +2536,8 @@ class Engine:
             self.project = p
             self.dirty = True
             self.next = min(self.next, time.time() + max(5, float(p.get("interval", 60) or 60)))
+        if getattr(self, "wake", None):
+            self.wake.set()                      # e.g. quick player switch: on air as fast as possible
         save_project(p)
 
     def set_season(self, side, data):
@@ -2943,6 +2947,16 @@ aside{background:var(--surface);min-height:0;min-width:0}
 .fh .x.del:hover{color:var(--bad)}
 #gpanel{flex:0 1 auto;max-height:64%;overflow-y:auto;border-top:1px solid var(--line);padding:12px 12px 14px;background:var(--surface)}
 
+.qrow{display:flex;gap:6px}
+#gquick{font-size:var(--fs-lg);font-weight:650;height:34px;font-variant-numeric:tabular-nums}
+.seg{display:flex;flex:none}
+.seg button{height:34px;padding:0 9px;border-radius:0;font-size:var(--fs-sm)}
+.seg button:first-child{border-radius:var(--r2) 0 0 var(--r2)}
+.seg button:last-child{border-radius:0 var(--r2) var(--r2) 0;margin-left:-1px}
+.seg button[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:#fff}
+#gqmsg.ok{color:var(--ok);font-weight:600}
+#gqmsg.err{color:var(--bad);font-weight:600}
+
 /* ---------- center: canvas ---------- */
 #center{position:relative;display:flex;align-items:center;justify-content:center;padding:16px 16px 36px;overflow:hidden;background:var(--stagebg);min-width:0}
 #stage{position:relative;line-height:0;background-color:#fff;
@@ -3094,7 +3108,11 @@ details.sec>.body{padding:2px 12px 16px}
   <div id="gpanel" class="stack">
    <div class="sec-h">This graphic</div>
    <div class="f"><label for="gname">Name</label><input id="gname" autocomplete="off" spellcheck="false"><div class="hint" id="gfile"></div></div>
-   <div class="f"><label for="gplayer">Player</label><select id="gplayer"></select><div class="hint">Change it any time to change who is on air. Items use this player unless they pick their own.</div></div>
+   <div class="f"><label for="gquick">Player</label>
+    <div class="qrow"><input id="gquick" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Type # then Enter" title="Type a jersey number and press Enter. o23 = opponent, u23 = our team. Typing a number anywhere in the editor jumps here.">
+     <div class="seg" role="group" aria-label="Team for typed numbers"><button id="gqU" type="button" title="Typed numbers are our team">Us</button><button id="gqO" type="button" title="Typed numbers are the opponent">Opp</button></div></div>
+    <div id="gqmsg" class="hint" role="status"></div>
+    <select id="gplayer" aria-label="Player for this graphic"></select><div class="hint">Change it any time to change who is on air. Items use this player unless they pick their own.</div></div>
    <div class="f"><label for="gfolder">Folder</label><select id="gfolder"></select></div>
    <div class="f"><span class="lab">Background image</span><button id="btnBg" title="Or drag an image anywhere onto this window. Use a PNG to keep transparency.">Choose image&hellip;</button><div class="hint">Or drop an image anywhere on the window. PNG keeps transparency.</div></div>
    <input type="file" id="fileBg" accept="image/*" hidden>
@@ -3326,7 +3344,7 @@ function showKeys(anchor){
  const K=[['Click','Select an item'],['Shift / ⌘ / Ctrl + click','Add or remove from the selection'],['Drag on empty space','Select several'],['⌘ / Ctrl + A','Select every item'],
   ['Esc','Deselect (closes popups and Settings first)'],['\u2318 / Ctrl + Z','Undo'],['Shift + \u2318 / Ctrl + Z','Redo'],['Arrow keys','Nudge 1 px'],['Shift + arrows','Nudge 10 px'],['Delete / Backspace','Delete the selected items'],
   ['Drag','Move (snaps to center, edges, other items)'],['Hold Alt / Option','Turn snapping off while dragging'],['Drag a corner grip','Resize, keeping the shape'],['Shift + corner grip','Resize freely'],
-  ['Drop an image','Set the background (.ttf / .otf adds a font)'],['Esc in the crop editor','Close it']];
+  ['Drop an image','Set the background (.ttf / .otf adds a font)'],['Esc in the crop editor','Close it'],['Type a number + Enter','Put that player on the open graphic (o23 = opponent)']];
  K.forEach(([k,t])=>{const a=document.createElement('span'),b=document.createElement('span');k.split(' + ').forEach((p,i)=>{if(i)a.append(' + ');const q=document.createElement('kbd');q.textContent=p;a.append(q)});b.textContent=t;d.append(a,b)});
  ask({anchor,title:'Keyboard shortcuts',body:d,info:true});$('pop').style.width='420px';place($('pop'),anchor);
 }
@@ -3622,7 +3640,7 @@ function popInfo(){const g=cur();if(!g)return;show('popOpts',!!g.popup);if(!g.po
  $('gpopinfo').className='hint'+(on?' ok':'');cState()}
 function cState(){const g=cur();let t='';if(hidden.all)t='Hidden on air right now (an item has no value)';
  else if(g&&g.popup&&!((S.status&&S.status.popups)||[]).includes(gi))t='Pop-up: transparent on air until the next point';$('cstate').textContent=t;$('cstate').title=t}
-function renderGraphic(){const g=cur();$('gpop').checked=!!g.popup;$('gpopon').value=g.popup_on||'U';$('gpopsecs').value=g.popup_secs||5;popInfo();$('gndi').checked=!!cur().ndi;ndiInfo();$('gname').value=cur().name;renderFolderSel();fileLabel();buildPlayerSel($('gplayer'),'(none)',cur().player||'')}
+function renderGraphic(){const g=cur();if(document.activeElement!==$('gquick')){$('gquick').value='';$('gqmsg').textContent='';$('gqmsg').className='hint'}$('gpop').checked=!!g.popup;$('gpopon').value=g.popup_on||'U';$('gpopsecs').value=g.popup_secs||5;popInfo();$('gndi').checked=!!cur().ndi;ndiInfo();$('gname').value=cur().name;renderFolderSel();fileLabel();buildPlayerSel($('gplayer'),'(none)',cur().player||'')}
 function buildOppHs(){const el=$('s_opphs');if(document.activeElement===el)return;const st=S.status||{},id=((st.team_ids||{}).O)||'',v=S.project.opp_headshots||'';
  el.innerHTML='';opt(el,'','Auto'+(id?' - '+id+' folder':' - team ID folder'));(st.hs_folders||[]).forEach(f=>opt(el,f,f));
  if(v&&![...el.options].some(o=>o.value===v))opt(el,v,v+' (folder missing)');el.value=v}
@@ -3767,6 +3785,22 @@ $('gname').oninput=e=>{cur().name=e.target.value||'Graphic';renderList();fileLab
 $('gname').onchange=()=>{cur().name=uniq(cur().name||'Graphic',gi,folderOf(cur()));renderList();renderGraphic();save()};
 $('gfolder').onchange=e=>moveGraphic(gi,e.target.value);
 $('gplayer').onchange=e=>{cur().player=e.target.value;changed()};
+/* ---------- quick player switch: type a jersey number + Enter ---------- */
+let qTeam=store.get('qteam','U');
+function qUI(){$('gqU').setAttribute('aria-pressed',qTeam==='U'?'true':'false');$('gqO').setAttribute('aria-pressed',qTeam==='O'?'true':'false')}
+$('gqU').onclick=()=>{qTeam='U';store.set('qteam','U');qUI();qMatch();$('gquick').focus()};
+$('gqO').onclick=()=>{qTeam='O';store.set('qteam','O');qUI();qMatch();$('gquick').focus()};qUI();
+const nk=x=>String(x||'').replace(/^0+(?=\d)/,'');
+function qMatch(){const v=$('gquick').value.trim(),m=/^([uohvUOHV])?\s*#?\s*(\d{1,3})$/.exec(v),e=$('gqmsg');e.className='hint';
+ if(!v){e.textContent='';return null}if(!m){e.textContent='Type a jersey number, e.g. 23 (o23 = opponent)';return null}
+ const t=(m[1]||qTeam).toUpperCase(),ro=((S.status||{}).roster||{})[t]||[],p=ro.find(x=>nk(x.num)===nk(m[2])),who=t==='U'?'our team':t==='O'?'the opponent':t==='H'?'home':'visitors';
+ if(!p){e.className='hint err';e.textContent=ro.length?'No #'+m[2]+' on '+who+'\u2019s roster':'No roster yet - wait for the feed';return null}
+ e.textContent='Enter \u2192 #'+p.num+' '+p.name+' ('+who+')';return {t,p}}
+function qApply(){const r=qMatch(),e=$('gqmsg');if(!r)return;const g=cur();g.player=r.t+':'+r.p.num;
+ buildPlayerSel($('gplayer'),'(none)',g.player);changed();flush();
+ e.className='hint ok';e.textContent='On air: #'+r.p.num+' '+r.p.name+' on '+g.name;$('gquick').select()}
+$('gquick').addEventListener('input',qMatch);
+$('gquick').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();qApply()}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();$('gquick').value='';qMatch();$('gquick').blur()}});
 $('gndi').onchange=e=>{cur().ndi=e.target.checked;save();renderList();ndiInfo()};
 $('gpop').onchange=e=>{const g=cur();g.popup=e.target.checked;if(g.popup){if(!g.popup_on)g.popup_on='U';if(!g.popup_secs)g.popup_secs=5}save();renderGraphic();renderList()};
 $('gpopon').onchange=e=>{cur().popup_on=e.target.value;save()};
@@ -3814,6 +3848,7 @@ $('tDup').onclick=dupSel;$('tDel').onclick=delSel;$('mDup').onclick=dupSel;$('mD
 document.addEventListener('keydown',e=>{
  if(crOpen()){if(e.key==='Escape'&&!popDone){e.preventDefault();closeCropper()}return}
  if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))return;
+ if(/^[0-9]$/.test(e.key)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();const q=$('gquick');q.value=e.key;q.focus();qMatch();return}
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
  if(e.ctrlKey&&!e.metaKey&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();setSel(cur().items.map(i=>i.id));return}
